@@ -1,9 +1,8 @@
 # Known limitations
 
-Updated 2026-12-23. Open issues to keep in mind when interpreting results, and
-maintenance items before a public release. Usage is described in the
-[README](README.md) and [docs](docs/usage_reference.md), and definitions in
-[METHODS.md](METHODS.md).
+Updated 2026-12-23. Open issues to keep in mind when interpreting results. Usage
+is described in the [README](README.md) and [docs](docs/usage_reference.md), and
+definitions in [METHODS.md](METHODS.md).
 
 ## Interpreting results
 
@@ -97,14 +96,3 @@ resume it before combining results.
 `escape_box_detection_mode` and `escape_box_marker_names` are kept for a
 planned option to locate the escape box from a DLC landmark. They have no
 effect yet; the escape hole is selected by hand.
-
-## Before a public release
-
-- License added: GNU General Public License v3.0 ([`LICENSE`](LICENSE)).
-- Run and pass the full CI matrix (`.github/workflows/ci.yml` across Ubuntu,
-  Windows, and macOS, or `scripts/run_checks.py` on each platform) on the
-  release branch.
-- Confirm `TOOLKIT_VERSION` (`"1.0.0"` in `project_config.py`), add repository
-  metadata/description and switch visibility to public when ready, tag the
-  release (`v1.0.0`), and archive it (for example with a Zenodo DOI) so that
-  methods sections can cite an exact version.

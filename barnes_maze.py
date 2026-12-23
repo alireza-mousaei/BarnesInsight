@@ -150,7 +150,7 @@ def _centered_time_smooth(values: np.ndarray, times: np.ndarray, window_seconds:
 
 def merge_and_calculate_distances(
     maze_df, centroids_df, start_frame, end_frame,
-    hotspot_radius=15, critical_angle=55,
+    hotspot_radius=15, critical_angle=45,
     smoothing_window_seconds=None, *, fps=None, timing=None,
 ):
     """Join geometry and centroids per frame and flag hole interactions.

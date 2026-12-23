@@ -76,7 +76,7 @@ All settings of `project_config.yaml`, with their defaults.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `project_path` | filled in | The project folder |
-| `DLC_suffix` | DLC model name | Text between the video name and the pose-file extension |
+| `DLC_suffix` | `""` | Text between the video name and the pose-file extension; set to your DLC model suffix |
 | `num_of_holes` | 40 | Holes in the maze; used for fitting and scoring |
 | `frame_rate_mode` | `variable` | `variable`: each frame's time is its presentation timestamp in the file; `constant`: frame / `video_fps` |
 | `video_fps` | 30 | Frames per second, used only in constant mode (fractions allowed) |
@@ -131,7 +131,7 @@ others, and frames with both centroids missing stay missing.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `hotspot_radius` | 15 | Visit zone: hole radius plus this, in maze-plane pixels |
-| `critical_angle` | 55 | Largest body angle (degrees) that counts as facing the hole |
+| `critical_angle` | 45 | Largest body angle (degrees) that counts as facing the hole |
 | `smoothing_window_seconds` | 0.4 | Centred moving-average window applied to each hole's visit trace; 0 disables |
 | `max_gap_seconds` | 0.4 | Longest gap within a visit that is filled |
 | `min_visit_seconds` | 0.4 | Shortest visit kept |
