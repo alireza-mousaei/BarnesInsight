@@ -1,0 +1,18 @@
+# Shared Windows, Linux x86_64, and macOS (Apple silicon/Intel) environment.
+# Supported Python: 3.11 and 3.12. Update pins together and run the CI matrix.
+# Reference versions supplied from the maintainer's working Windows environment.
+# Test artifacts retain the complete resolved dependency set.
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.16.3
+opencv-python==4.12.0.88
+PyQt6==6.10.0
+PyQt6-Qt6==6.10.1
+PyQt6_sip==13.10.2
+PyYAML==6.0.3
+tqdm==4.67.1
+ipywidgets==8.1.9
+jupyterlab==4.6.7
+matplotlib==3.10.3
+tables==3.11.1
+-r requirements-perspective.txt
