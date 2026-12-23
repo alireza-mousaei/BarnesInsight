@@ -1,0 +1,262 @@
+"""Confidence weighting, canonical settings, and final-output quality warnings."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import warnings
+
+import numpy as np
+import pandas as pd
+import yaml
+
+from dlc_processing import dlc_to_centroids, filter_dlc_detections, confidence_weight
+from project_config import DEFAULT_CONFIG_PATH, load_default_config, config_mapping, normalize_video_config
+from quality_checks import MissingMouseCoordinatesWarning, warn_missing_mouse_coordinates
+from tests.helpers import detections, maze
+from video_timing import VideoTiming
+import workflow
+
+
+def centroids(start=0, end=1000):
+    return pd.DataFrame({"Frame": np.arange(start, end + 1), "Anterior_X": 2.,
+                         "Anterior_Y": 0., "Posterior_X": 0., "Posterior_Y": 0.})
+
+
+def lose_mouse(data, first, last, columns=None):
+    result = data.copy()
+    columns = columns or ["Anterior_X", "Anterior_Y", "Posterior_X", "Posterior_Y"]
+    result.loc[result.Frame.between(first, last), columns] = np.nan
+    return result
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_init_copies_commented_template_and_fills_only_project_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / 'new project'
+            workflow.init_project(str(project))
+            expected = DEFAULT_CONFIG_PATH.read_text().replace(
+                'project_path: ""', 'project_path: ' + json.dumps(str(project.resolve())))
+            self.assertEqual((project / workflow.CONFIG_FILE).read_text(), expected)
+            loaded = workflow.load_project_config(project)
+            self.assertEqual(loaded["dlc_confidence_cutoff"], .2)
+            self.assertNotIn("dlc_sigmoid_p0", loaded)
+            self.assertNotIn("dlc_sigmoid_k", loaded)
+            self.assertTrue((project / workflow.VIDEO_CONFIG_FILE).exists())
+
+    def test_automatic_config_creation_preserves_comments_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            workflow.load_project_config(project)
+            text = (project / workflow.CONFIG_FILE).read_text()
+            self.assertIn('# Accepted-keypoint weights use the fixed, endpoint-normalized double sigmoid:', text)
+            self.assertIn('# Automatic geometric maze registration settings', text)
+
+    def test_settings_require_a_mapping_and_preserve_metadata_without_migration(self):
+        for settings in ([], "not a mapping", None):
+            with self.subTest(settings=settings), self.assertRaisesRegex(ValueError, "mapping"):
+                config_mapping(settings)
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            settings = {"max_trial_duration": 45, "maze_buffer_zone": .2,
+                        "custom_metadata": {"cohort": "A"}}
+            workflow.save_project_config(project, settings)
+            self.assertEqual(yaml.safe_load((project / workflow.CONFIG_FILE).read_text()), settings)
+            config = workflow.load_project_config(project)
+            self.assertEqual(config["max_trial_duration"], 45)
+            self.assertEqual(config["maze_buffer_zone"], .2)
+            self.assertEqual(config["custom_metadata"], {"cohort": "A"})
+
+
+class VideoConfigCompatibilityTests(unittest.TestCase):
+    def test_shared_normalizer_copies_input_and_preserves_legacy_paths_and_metadata(self):
+        original = pd.DataFrame({'file_name': ['nested/trial.avi', r'E:\old\other.mp4'],
+                                 'dlc_file': ['pose/trial.csv', np.nan], 'cohort': ['A', 'B'],
+                                 'start_frame': [10, 20], 'end_frame': [30, 40]})
+        before = original.copy(deep=True)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            normalized = normalize_video_config(original, root)
+            self.assertEqual(normalized.video.tolist(), [str((root / 'nested/trial.avi').resolve()), r'E:\old\other.mp4'])
+            self.assertEqual(normalized.dlc_file.tolist(), [str((root / 'pose/trial.csv').resolve()), ''])
+            self.assertEqual(normalized.cohort.tolist(), ['A', 'B'])
+            self.assertEqual(normalized.start_frame.tolist(), [10, 20])
+            self.assertEqual(normalized.end_frame.tolist(), [30, 40])
+            self.assertEqual(normalized.escape_box_coordinates.tolist(), ['(0, 0)'] * 2)
+            self.assertEqual(list(root.iterdir()), [])
+        pd.testing.assert_frame_equal(original, before)
+
+    def test_reserved_dlc_escape_settings_remain_in_defaults_and_project_round_trips(self):
+        defaults = load_default_config()
+        self.assertEqual(defaults['escape_box_detection_mode'], 'manual')
+        self.assertEqual(defaults['escape_box_marker_names'], [])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = dict(defaults, escape_box_detection_mode='dlc',
+                            escape_box_marker_names=['escape_box'])
+            workflow.save_project_config(root, settings)
+            reloaded = workflow.load_project_config(root)
+        self.assertEqual(reloaded['escape_box_detection_mode'], 'dlc')
+        self.assertEqual(reloaded['escape_box_marker_names'], ['escape_box'])
+
+    def test_older_csv_preserves_windows_paths_bounds_coordinates_and_blank_pairing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            original = pd.DataFrame({
+                "video": [r"E:\old_project\trial_a.mp4", r"E:\old_project\trial_b.mp4"],
+                "start_frame": [161, 203], "end_frame": [5549, 5608],
+                "escape_box_coordinates": ["(1406, 729)", "(1629, 575)"], "dlc_file": ["", ""],
+            })
+            path = project / workflow.VIDEO_CONFIG_FILE
+            original.to_csv(path, index=False)
+            loaded = workflow.load_video_config(project)
+            pd.testing.assert_frame_equal(loaded, original)
+            pd.testing.assert_frame_equal(pd.read_csv(path, keep_default_na=False), original)
+
+    def test_older_filename_column_and_missing_optional_columns_are_supported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            pd.DataFrame({"file_name": ["trial.mp4"], "start_frame": [10], "end_frame": [30],
+                          "escape_box_coordinates": ["(20, 10)"]}).to_csv(project / workflow.VIDEO_CONFIG_FILE, index=False)
+            loaded = workflow.load_video_config(project)
+            self.assertEqual(loaded.iloc[0].video, str((project / "trial.mp4").resolve()))
+            self.assertEqual(loaded.iloc[0].dlc_file, "")
+            self.assertEqual((loaded.iloc[0].start_frame, loaded.iloc[0].end_frame), (10, 30))
+            self.assertEqual(loaded.iloc[0].escape_box_coordinates, "(20, 10)")
+
+
+class SigmoidCentroidTests(unittest.TestCase):
+    def test_double_sigmoid_matches_formula_and_normalizes_endpoints(self):
+        def logistic(x):
+            return 1 / (1 + np.exp(-x))
+        def f(x):
+            return .30 * logistic(9 * (x - .35)) + .70 * logistic(50 * (x - .75))
+        values = np.array([[0, .1999, .20], [.35, .75, 1]])
+        expected = np.where(values >= .20, (f(values) - f(0)) / (f(1) - f(0)), 0)
+        np.testing.assert_allclose(confidence_weight(values), expected, rtol=1e-14)
+        self.assertEqual(confidence_weight(0), 0)
+        self.assertEqual(confidence_weight(1), 1)
+        self.assertGreater(confidence_weight(.20), 0)
+        self.assertTrue(np.all(np.diff(confidence_weight(np.linspace(0, 1, 1001))) >= 0))
+
+    def test_default_cutoff_and_sigmoid_calculate_the_expected_centroid(self):
+        data = detections({"low": [[0, 0, .1999]], "boundary": [[10, 0, .2]],
+                           "high": [[20, 0, .9]], "hip": [[30, 0, .9]]})
+        result = dlc_to_centroids(data, ["low", "boundary", "high"], ["hip"], 0, 0,
+                                  maze_df=maze([0]))
+        f = lambda p: .30 / (1 + np.exp(-9 * (p - .35))) + .70 / (1 + np.exp(-50 * (p - .75)))
+        low = (f(.2) - f(0)) / (f(1) - f(0))
+        high = (f(.9) - f(0)) / (f(1) - f(0))
+        self.assertAlmostEqual(result.iloc[0].Anterior_X, (10 * low + 20 * high) / (low + high))
+        self.assertAlmostEqual(result.iloc[0].Posterior_X, 30)
+        filtered = filter_dlc_detections(data, maze([0]))
+        self.assertTrue(filtered.low.isna().all())
+        self.assertEqual(filtered.boundary.iloc[0], 10)
+
+    def test_low_confidence_cannot_seed_speed_history_or_be_restored_by_custom_weights(self):
+        data = detections({"nose": [[0, 0, .1], [100, 0, .9], [101, 0, .9]]})
+        filtered = filter_dlc_detections(data, maze(range(3)), fps=10)
+        self.assertEqual(filtered.nose.notna().tolist(), [False, True, True])
+        custom = dlc_to_centroids(data, ["nose"], ["nose"], 0, 2, maze_df=maze(range(3)),
+                                  fps=10, weight_function=np.ones_like)
+        self.assertTrue(np.isnan(custom.iloc[0].Anterior_X))
+        self.assertEqual(custom.iloc[1].Anterior_X, 100)
+
+    def test_configured_hard_cutoff_and_weighting_floor_both_apply(self):
+        data = detections({"nose": [[0, 0, .19], [0, 0, .3]],
+                           "ear": [[10, 0, .9]] * 2, "hip": [[20, 0, .9]] * 2})
+        result = dlc_to_centroids(data, ["nose", "ear"], ["hip"], 0, 1,
+                                  maze_df=maze(range(2)), dlc_confidence_cutoff=0)
+        self.assertAlmostEqual(result.iloc[0].Anterior_X, 10)
+        self.assertLess(result.iloc[1].Anterior_X, 10)
+        strict = dlc_to_centroids(data, ["nose", "ear"], ["hip"], 0, 1,
+                                  maze_df=maze(range(2)), dlc_confidence_cutoff=.5)
+        np.testing.assert_allclose(strict.Anterior_X, 10)
+        for value in (-.1, 1.1, np.nan, np.inf):
+            with self.subTest(cutoff=value), self.assertRaisesRegex(ValueError, "dlc_confidence_cutoff"):
+                filter_dlc_detections(data, maze(range(2)), dlc_confidence_cutoff=value)
+
+    def test_buffer_zone_is_extra_radius_and_zero_is_valid(self):
+        data = detections({"nose": [[11, 0, 1]]})
+        self.assertFalse(filter_dlc_detections(data, maze([0], radii=10), maze_buffer_zone=0).nose.notna().any())
+        self.assertTrue(filter_dlc_detections(data, maze([0], radii=10), maze_buffer_zone=.1).nose.notna().all())
+
+
+class MissingMouseQualityTests(unittest.TestCase):
+    def warn(self, data, timing=None):
+        warn_missing_mouse_coordinates(data, 0, 1000, timing=timing or VideoTiming(fps=10))
+
+    def test_exact_two_seconds_is_allowed_but_longer_missing_runs_warn(self):
+        data = centroids()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.warn(lose_mouse(data, 100, 119))
+        self.assertFalse(caught)
+        with self.assertWarnsRegex(MissingMouseCoordinatesWarning, "2.10 s"):
+            self.warn(lose_mouse(data, 100, 120))
+
+    def test_trial_edges_are_removed_before_missing_run_duration_is_measured(self):
+        data = lose_mouse(lose_mouse(centroids(), 0, 39), 961, 1000)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.warn(data)
+            self.warn(lose_mouse(centroids(), 0, 69))  # Interior portion is exactly 2 seconds.
+        self.assertFalse(caught)
+        with self.assertWarns(MissingMouseCoordinatesWarning):
+            self.warn(lose_mouse(centroids(), 0, 70))
+
+    def test_one_missing_centroid_does_not_warn_and_missing_rows_do(self):
+        data = lose_mouse(centroids(), 100, 500, ["Anterior_X", "Anterior_Y"])
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.warn(data)
+        self.assertFalse(caught)
+        data = centroids().loc[lambda table: ~table.Frame.between(100, 125)]
+        with self.assertWarns(MissingMouseCoordinatesWarning):
+            self.warn(data)
+
+    def test_variable_timestamps_control_missing_duration(self):
+        increments = np.full(100, .01)
+        increments[40:42] = [.9, 1.2]
+        timing = VideoTiming(fps=1000, timestamps=np.r_[0, increments.cumsum()])
+        data = lose_mouse(centroids(end=100), 40, 41)
+        with self.assertWarnsRegex(MissingMouseCoordinatesWarning, "2.10 s"):
+            warn_missing_mouse_coordinates(data, 0, 100, timing=timing)
+
+    def test_selected_trial_offset_and_multiple_gaps_produce_one_summary(self):
+        data = lose_mouse(lose_mouse(centroids(100, 1100), 100, 139), 1061, 1100)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            warn_missing_mouse_coordinates(data, 100, 1100, timing=VideoTiming(fps=10))
+        self.assertFalse(caught)
+        data = lose_mouse(lose_mouse(data, 200, 220), 400, 425)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            warn_missing_mouse_coordinates(data, 100, 1100, timing=VideoTiming(fps=10))
+        self.assertEqual(len(caught), 1)
+        self.assertIn("2 interval(s)", str(caught[0].message))
+
+    def test_centroid_pipeline_raises_one_summary_for_both_missing_groups(self):
+        tracks = {part: [[0 if part == "nose" else 10, 0, 0 if 20 <= frame <= 45 else 1]
+                         for frame in range(101)] for part in ("nose", "hip")}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = dlc_to_centroids(detections(tracks), ["nose"], ["hip"], 0, 100,
+                                      maze_df=maze(range(101)), fps=10)
+        missing = [w for w in caught if issubclass(w.category, MissingMouseCoordinatesWarning)]
+        self.assertEqual(len(missing), 1)
+        self.assertTrue(result.loc[20:45, ["Anterior_X", "Posterior_X"]].isna().all().all())
+
+    def test_duplicate_centroid_frames_raise_without_deprecation_warning(self):
+        data = pd.concat([centroids(end=20), centroids(end=0)], ignore_index=True)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with self.assertRaisesRegex(ValueError, "Centroid frame numbers must be unique"):
+                warn_missing_mouse_coordinates(data, 0, 20, timing=VideoTiming(fps=10))
+        self.assertFalse(caught)
+
+
+if __name__ == "__main__":
+    unittest.main()

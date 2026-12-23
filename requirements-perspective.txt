@@ -1,0 +1,2 @@
+# Timestamp-preserving perspective video export; also included in requirements.txt.
+av==18.1.1

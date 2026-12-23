@@ -1,0 +1,110 @@
+# Known limitations
+
+Updated 2026-12-23. Open issues to keep in mind when interpreting results, and
+maintenance items before a public release. Usage is described in the
+[README](README.md) and [docs](docs/usage_reference.md), and definitions in
+[METHODS.md](METHODS.md).
+
+## Interpreting results
+
+### Missing tracking changes what the measures mean
+
+Frames without a usable anterior centroid count as "no visit" before smoothing
+and gap filling. Distance connects the surviving positions across gaps, and
+average speed includes the time spent in those gaps. Reconstructed and directly
+observed centroids are not distinguished in the exported tables, and a
+consistent but wrong pose can pass the confidence filters and seed the speed
+filter.
+
+What exists: trials without any usable centroid pair are refused; `Notes`
+reports the share of trial frames with a centroid pair after reconstruction;
+and a warning flags gaps of more than 2 s with both centroids missing in the
+middle 90% of a trial. Many short gaps, one-centroid gaps and the share of
+reconstructed positions still need an agreed quality-control rule (observed
+versus reconstructed coverage, uncertain visits, and inclusion criteria for
+distance and speed).
+
+### Escape entry is the observer's judgement
+
+`Time_to_enter_escape_box` is the time from the marked start to the marked end,
+capped at `max_trial_duration`. Whether the mouse entered the escape box is not
+detected from tracking: a mouse waiting at the hole and one that has just gone
+in look almost the same. It is recorded by the person marking the trial, with
+the **Mouse entered the escape box** checkbox, and reported as `Escaped`. Use
+`Escaped` as the event indicator when treating the latency as censored. Two
+cases remain to watch: `Escaped` is `NaN` for trials marked before this option
+existed (fill the `escaped` column of `video_config.csv` by hand, or re-mark),
+and a trial capped before its marked end reports `Escaped` = `False`, with a
+note, because the entry lies outside the scored time.
+
+### Body parts above the floor and pixel settings
+
+The maze plane rectifies the floor only. Keypoints on the mouse's body sit
+above the floor, so on oblique cameras they keep a parallax offset that grows
+with tilt and body height. `hotspot_radius` and `average_mouse_body_length` are
+in maze-plane pixels, which equal video pixels for an overhead camera: their
+physical size changes with resolution and zoom, so projects mixing camera
+setups should check them for each setup or convert them from centimetres.
+
+### Validation against manual scoring
+
+Maze registration was checked on median backgrounds from 372 videos of three
+setups (see [maze registration](docs/maze_registration.md#how-the-fit-works)),
+and the analysis is covered by synthetic tests. Hole visits, errors and
+latencies have not yet been compared with manual scoring on a labelled set of
+real recordings. A small set of representative, hand-scored videos should be
+kept and re-checked whenever scoring code changes, including variable-rate
+videos and strongly oblique cameras.
+
+## Software
+
+### Speed and memory
+
+Stationary maze geometry and scoreboard layouts are cached across frames, so
+rendering a 2-minute 1080p review video is dominated by video decoding, overlay
+blending, and H.264 encoding rather than redrawing maze geometry every frame.
+`_merged.csv` has `frames × (holes + 1)` rows, about 16 MB for a 2-minute trial
+with 40 holes, because the fixed maze geometry is repeated on every frame.
+Maze geometry is expanded for every frame from 0 to the trial end, because
+frames before the trial give the speed filter its history. `detect_mazes`
+processes up to two videos concurrently by default (`max_workers=2`; pass
+`max_workers=1` to reduce memory use).
+
+### Stopping batch steps
+
+Long tasks in the registration and perspective windows—including saving
+detections (`Save to Detections` and `Save all detections`)—run in the
+background and can be cancelled where applicable. The notebook steps
+(`detect_mazes`, `run_project`, `annotate_processed_videos`) can only be
+stopped by interrupting the kernel (`detect_mazes` cancels queued and in-flight
+worker tasks cleanly); running the step again with resume then finishes the
+remaining videos.
+
+### Older outputs have limited provenance
+
+New analyses record their settings, input fingerprints, code hashes and
+outputs, and each `run_project` call saves a run report. Outputs made before
+these records existed are checked for consistency before reuse, but their
+original settings cannot be recovered; the run report marks them
+`original_parameters_unknown`. Re-run them when their settings are uncertain.
+Video files are fingerprinted by path, size and modification time; pose and
+maze files are also hashed. Reports are not data archives or environment locks,
+and a project-wide run is not a single transaction: after an interrupted run,
+resume it before combining results.
+
+### Reserved settings
+
+`escape_box_detection_mode` and `escape_box_marker_names` are kept for a
+planned option to locate the escape box from a DLC landmark. They have no
+effect yet; the escape hole is selected by hand.
+
+## Before a public release
+
+- License added: GNU General Public License v3.0 ([`LICENSE`](LICENSE)).
+- Run and pass the full CI matrix (`.github/workflows/ci.yml` across Ubuntu,
+  Windows, and macOS, or `scripts/run_checks.py` on each platform) on the
+  release branch.
+- Confirm `TOOLKIT_VERSION` (`"1.0.0"` in `project_config.py`), add repository
+  metadata/description and switch visibility to public when ready, tag the
+  release (`v1.0.0`), and archive it (for example with a Zenodo DOI) so that
+  methods sections can cite an exact version.

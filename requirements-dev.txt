@@ -1,0 +1,2 @@
+# CI installs every runtime feature.
+-r requirements.txt
