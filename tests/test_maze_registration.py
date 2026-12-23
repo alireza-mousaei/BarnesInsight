@@ -18,6 +18,10 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt" and os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+    _win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    if _win_fonts.is_dir():
+        os.environ.setdefault("QT_QPA_FONTDIR", str(_win_fonts))
 
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
@@ -1142,6 +1146,18 @@ class MazeRegistrationGuiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._app = QApplication.instance() or QApplication([])
+        if os.name == "nt" and cls._app.platformName() == "offscreen":
+            from PyQt6.QtGui import QFont, QFontDatabase
+
+            families = set(QFontDatabase.families())
+            for family in ("Segoe UI", "Arial"):
+                if family in families:
+                    QFont.insertSubstitutions("Sans Serif", [family])
+                    font = cls._app.font()
+                    if font.family() == "Sans Serif":
+                        font.setFamily(family)
+                        cls._app.setFont(font)
+                    break
 
     def test_empty_startup_hides_handles(self) -> None:
         win = gui.MazeRegistrationWindow()
@@ -1437,7 +1453,8 @@ class MazeRegistrationGuiTests(unittest.TestCase):
 
     def test_save_all_keeps_skips_and_failures_dirty_and_continues(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            videos = [Path(tmp) / f"trial_{i}.avi" for i in range(4)]
+            root = Path(tmp).resolve()
+            videos = [root / f"trial_{i}.avi" for i in range(4)]
             for video in videos:
                 make_video(video, frames=2)
             win = gui.MazeRegistrationWindow(video_paths=videos)

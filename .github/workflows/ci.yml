@@ -23,9 +23,6 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
         python: ['3.11', '3.12']
-        include:
-          - os: macos-15-intel
-            python: '3.12'
     env:
       QT_QPA_PLATFORM: offscreen
       QT_MEDIA_BACKEND: ffmpeg
