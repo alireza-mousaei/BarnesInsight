@@ -23,6 +23,10 @@ def main():
     sys.path.insert(0, str(ROOT))
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     os.environ.setdefault('QT_MEDIA_BACKEND', 'ffmpeg')
+    if os.name == 'nt' and os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
+        fonts = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+        if fonts.is_dir():
+            os.environ.setdefault('QT_QPA_FONTDIR', str(fonts))
     directory = ROOT / 'test-results'
     directory.mkdir(exist_ok=True)
     (directory / 'platform.json').write_text(json.dumps({

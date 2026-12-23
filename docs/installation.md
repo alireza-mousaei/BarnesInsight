@@ -92,7 +92,6 @@ repository, run `scripts/run_checks.py` on each platform instead. Its matrix is:
 | `ubuntu-24.04` | x64 | 3.11, 3.12 |
 | `windows-2022` | x64 | 3.11, 3.12 |
 | `macos-15` | Apple silicon arm64 | 3.11, 3.12 |
-| `macos-15-intel` | Intel x64 | 3.12 |
 
 GitHub's [runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 describes these labels. CI installs FFmpeg/system libraries, calls the same
