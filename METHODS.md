@@ -151,7 +151,7 @@ On each frame, the distance from the anterior centroid to each hole centre and
 the body angle (between the posterior-to-anterior vector and the
 posterior-to-hole-centre vector) were calculated. A frame was a candidate visit
 to a hole when this distance was at most the hole radius plus **[15]**
-maze-plane pixels (**[X]** cm) and the body angle was below **[55]**°. Each
+maze-plane pixels (**[X]** cm) and the body angle was below **[45]**°. Each
 hole's binary trace was smoothed with a centred moving average over
 **[0.4]** s, and frames with a mean of at least 0.5 were kept. Within the
 trial, gaps of at most **[0.4]** s between visit frames to the same hole were
@@ -230,7 +230,7 @@ used.
 | Centroids | Likelihood weighting | double logistic | see text; zero below 0.20 |
 | Centroids | Single-centroid reconstruction window | 2 | s on either side |
 | Visits | `hotspot_radius` | 15 | maze-plane pixels added to the hole radius |
-| Visits | `critical_angle` | 55 | degrees |
+| Visits | `critical_angle` | 45 | degrees |
 | Visits | `smoothing_window_seconds` | 0.4 | s, centred; threshold 0.5 |
 | Visits | `max_gap_seconds` | 0.4 | s, longest gap filled |
 | Visits | `min_visit_seconds` | 0.4 | s, shortest visit kept |

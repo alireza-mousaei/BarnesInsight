@@ -192,12 +192,12 @@ Every setting has a comment in `project_config.yaml`; the
 | Setting | Default | Check |
 | --- | --- | --- |
 | `num_of_holes` | 40 | Must match your maze; fits where few holes match are sent to review |
-| `DLC_suffix` | DLC model name | Text between the video name and `.csv`/`.h5` in your DLC file names |
+| `DLC_suffix` | `""` | Text between the video name and `.csv`/`.h5` in your DLC file names; set to your DLC model suffix |
 | `anterior_bodyparts`, `posterior_bodyparts` | snout, ears, thorax / hip, hind paws, tail base | Must use your DLC model's body-part names |
 | `physical_maze_diameter` | not set | Platform diameter in cm, to report distances in cm |
 | `frame_rate_mode` | `variable` | `variable` reads each frame's time from the video file; `constant` uses `video_fps` |
 | `max_trial_duration` | 180 s | Longest trial analyzed |
-| `hotspot_radius`, `critical_angle` | 15 px, 55° | How close to a hole, and how directly facing it, counts as a visit |
+| `hotspot_radius`, `critical_angle` | 15 px, 45° | How close to a hole, and how directly facing it, counts as a visit |
 | `average_mouse_body_length` | 50 px | Used to reject implausible keypoints; set it for your video resolution |
 
 Pixel settings are in maze-plane pixels. These equal video pixels for an
