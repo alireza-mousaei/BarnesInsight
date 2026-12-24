@@ -29,7 +29,11 @@ distance and speed).
 capped at `max_trial_duration`. Whether the mouse entered the escape box is not
 detected from tracking: a mouse waiting at the hole and one that has just gone
 in look almost the same. It is recorded by the person marking the trial, with
-the **Mouse entered the escape box** checkbox, and reported as `Escaped`. Use
+the **Mouse entered the escape box** checkbox, and reported as `Escaped`. The
+checkbox is ticked automatically when the marked trial is shorter than 90% of
+`max_trial_duration`. That is a guess from the trial's length, so confirm it:
+untick it for a trial that ended early without entry, and tick it for an entry
+in the last 10% of the limit. Use
 `Escaped` as the event indicator when treating the latency as censored. Two
 cases remain to watch: `Escaped` is `NaN` for trials marked before this option
 existed (fill the `escaped` column of `video_config.csv` by hand, or re-mark),

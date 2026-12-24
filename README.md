@@ -103,10 +103,12 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    results in centimetres, `physical_maze_diameter`. See
    [settings to check](#settings-to-check).
 2. **Select the escape hole** by clicking it in a frame of each video.
-3. **Mark trial start and end** in a frame-accurate player. Untick **Mouse
-   entered the escape box** when a trial ended without entry; the answer is
-   saved in an optional `escaped` column of `video_config.csv` and reported as
-   `Escaped`. Projects without this column still work.
+3. **Mark trial start and end** in a frame-accurate player. **Mouse entered
+   the escape box** is ticked for you when the marked trial is shorter than 90%
+   of `max_trial_duration`; check it before clicking **Done** and correct it
+   if needed. The answer is saved in an optional `escaped` column of
+   `video_config.csv` and reported as `Escaped`. Projects without this column
+   still work.
 4. **Fit the maze.** `detect_mazes` processes up to two videos at a time and
    returns each fit's status and score in project order. Set `max_workers=1`
    to reduce memory use. Right after each fit it saves an image of the

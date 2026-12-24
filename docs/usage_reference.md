@@ -424,10 +424,15 @@ Frames are decoded in the background: the frame number updates on every click,
 and when clicks come faster than frames decode only the newest one is shown.
 **Set Start**/**Set End** wait until a stepped frame is on screen. If the file
 cannot be indexed exactly, previews fall back to OpenCV and a note says so.
-**Mouse entered the escape box** is ticked by default, or set from the saved
-`escaped` value; untick it when the trial ended without entry (for example, the
-recording ended or the mouse found the hole but did not go in). **Done** saves
-the bounds and this choice. **Abort labeling** is always available.
+**Mouse entered the escape box** starts unticked, or from the saved `escaped`
+value. Once both ends are marked, it is ticked automatically when the trial is
+shorter than 90% of `max_trial_duration` (162 s for the default 180 s), and an
+automatic tick is taken back if you then mark a longer trial. Untick it when
+the trial ended early without entry (for example, the recording stopped or the
+mouse found the hole but did not go in), and tick it yourself when the mouse
+went in during the last 10% of the time limit. Once you click the checkbox, your
+choice is kept. **Done** saves the bounds and this choice. **Abort labeling** is
+always available.
 
 ## Review videos
 

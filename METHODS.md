@@ -31,7 +31,8 @@ video player, defined as **[e.g. release of the mouse onto the maze]** and
 **[e.g. entry into the escape box]**. Frame ranges included both endpoints, and
 analysis stopped at the last frame within **[180]** s of the start. When
 marking the end, the observer recorded whether the mouse had entered the escape
-box. The time of
+box; the software proposed entry for trials marked shorter than 90% of this
+limit, and the observer confirmed or corrected it. The time of
 each frame was its presentation timestamp in the video file, relative to the
 first frame **[or: frame number divided by X frames/s]**. All durations below
 (smoothing windows, minimum visit duration, gap limits, latencies and speeds)

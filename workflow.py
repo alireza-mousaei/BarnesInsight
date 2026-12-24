@@ -1947,9 +1947,11 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
     Opens a player per video. Step with **-1 Frame** / **+1 Frame** or play,
     then click **Set Start** and **Set End** and **Done**. Frame numbers
     follow the project's ``frame_rate_mode`` and ``video_fps``, so they match
-    the frames used in the analysis. Untick **Mouse entered the escape box**
-    when the trial ended without entry; the answer is saved in an ``escaped``
-    column (True/False), which is added the first time it is needed.
+    the frames used in the analysis. **Mouse entered the escape box** is
+    ticked automatically when the marked trial is shorter than 90% of
+    ``max_trial_duration``; correct it when that is wrong. The answer is saved
+    in an ``escaped`` column (True/False), which is added the first time it is
+    needed.
     **Abort labeling** stops, keeping what was saved. The CSV is saved after
     each video.
 
@@ -2000,6 +2002,7 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
                 frame_rate_mode=config["frame_rate_mode"],
                 escaped=saved_escaped,
                 return_escaped=True,
+                max_trial_duration=config["max_trial_duration"],
             )
         except LabelingAborted:
             print("Trial start/end labeling aborted; previously saved bounds were kept.")

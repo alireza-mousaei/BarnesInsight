@@ -108,10 +108,11 @@ Opens a player for each video. Play or scrub to the trial start and click
 **Set Start**, then to the end and click **Set End**; **Done** saves both.
 **−1 Frame**/**+1 Frame** (or the arrow keys) step exactly one decoded frame.
 In variable-rate mode the frame times are read in the background first, and
-the marking buttons stay disabled until they are ready. Untick **Mouse entered
-the escape box** when the trial ended without entry; the choice is saved in the
-`escaped` column of `video_config.csv`, which is added the first time it is
-needed, and pre-fills the checkbox next time. **Abort labeling** stops the
+the marking buttons stay disabled until they are ready. **Mouse entered the
+escape box** starts unticked and is ticked automatically when the marked trial
+is shorter than 90% of `max_trial_duration`; click it to correct it. The choice
+is saved in the `escaped` column of `video_config.csv`, which is added the first
+time it is needed, and pre-fills the checkbox next time. **Abort labeling** stops the
 batch. Resume opens only videos without valid bounds, so to add the escape
 choice to videos marked earlier, fill the `escaped` column by hand or redo
 them with `on_existing="overwrite"`.
@@ -641,7 +642,9 @@ saved = launch_batch_registration(["trial1.mp4", "trial2.mp4"], config=None)    
 `select_hole` and `mark_video_frames` raise
 `project_config.LabelingAborted` when **Abort labeling** is clicked. Without
 `frame_rate_mode`, the player reads the timing settings from a
-`project_config.yaml` beside the video.
+`project_config.yaml` beside the video. `max_trial_duration=` (seconds)
+likewise overrides the limit used to tick **Mouse entered the escape box**
+automatically.
 
 ## Command-line tools
 
