@@ -52,6 +52,7 @@ try:
         QSlider, QSpinBox, QSplitter, QTableWidget, QVBoxLayout, QWidget,
     )
     from video_encoding import configure_h264_stream
+    from video_orientation import clockwise_rotation, open_upright_capture, upright, upright_size
 except ImportError as exc:
     raise SystemExit(
         f"Missing dependency: {exc}\n"
@@ -241,6 +242,7 @@ def export_video(source, destination, matrix, size, expected_size,
                 raise ValueError("No video stream was found.")
             stream = incoming.streams.video[0]
             stream.thread_type = "AUTO"  # Multi-threaded decoding
+            rotation = clockwise_rotation(source)
             time_base = Fraction(stream.time_base or Fraction(1, 90000))
             rate = stream.average_rate or Fraction(30, 1)
             duration_lookup = {}
@@ -276,7 +278,7 @@ def export_video(source, destination, matrix, size, expected_size,
                 for decoded in incoming.decode(stream):
                     if cancelled():
                         raise InterruptedError("Export cancelled.")
-                    if (decoded.width, decoded.height) != tuple(expected_size):
+                    if upright_size(decoded.width, decoded.height, rotation) != tuple(expected_size):
                         raise ValueError("Decoded dimensions differ from the calibrated video.")
                     if decoded.pts is None or decoded.time_base is None:
                         raise ValueError("A frame has no presentation timestamp; timing-preserving export is unavailable.")
@@ -288,7 +290,7 @@ def export_video(source, destination, matrix, size, expected_size,
                         raise ValueError("Source frame timestamps are not strictly increasing.")
                     if pending is not None:
                         encode_pending(pending, (pts - previous_pts) * time_base)
-                    image = decoded.to_ndarray(format="bgr24")
+                    image = upright(decoded.to_ndarray(format="bgr24"), rotation)
                     image = cv2.remap(image, map1, map2, interpolation=interpolation)
                     frame = av.VideoFrame.from_ndarray(image, format="bgr24")
                     frame.pts, frame.time_base = pts, time_base
@@ -764,9 +766,7 @@ class PerspectiveEditor(QMainWindow):
                 self.error(str(exc))
 
     def open_video(self, filename):
-        cap = cv2.VideoCapture(str(filename))
-        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
+        cap = open_upright_capture(filename)
         ret, frame = cap.read()
         if not cap.isOpened() or not ret:
             cap.release()
@@ -1071,7 +1071,7 @@ class PerspectiveEditor(QMainWindow):
             "coordinate_convention": "pixel centers; origin top-left; x right; y down",
             "mapping": "original_video_pixels_to_corrected_pixels",
             "units": "pixels",
-            "assumptions": "fixed camera; planar maze; raw decoded video orientation",
+            "assumptions": "fixed camera; planar maze; upright video orientation",
         }
 
     def save_dialog(self):
@@ -1100,6 +1100,9 @@ class PerspectiveEditor(QMainWindow):
             raise ValueError("This file is not a supported Barnes Maze Perspective correction.")
         if (data["video"]["width"], data["video"]["height"]) != self.source_size:
             raise ValueError("The correction's source dimensions do not match this video.")
+        if clockwise_rotation(self.path) and "upright" not in data.get("assumptions", ""):
+            raise ValueError("This correction was made before BarnesInsight 1.0.1 applied the video's "
+                             "rotation metadata. Make it again on the upright video.")
         size = tuple(data["output_size"])
         count, numbers = data["hole_count"], data["hole_numbers"]
         if len(size) != 2 or any(not isinstance(value, int) or not 64 <= value <= 8192 for value in size):

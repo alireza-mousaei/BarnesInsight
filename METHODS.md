@@ -2,7 +2,7 @@
 
 This document gives methods text and a parameter table that can be adapted for
 a manuscript. It describes the project workflow (`workflow.run_project`) of
-BarnesInsight 1.0.0 with the settings in
+BarnesInsight 1.0.1 with the settings in
 [`default_project_config.yaml`](default_project_config.yaml).
 
 Replace the **[bracketed]** fields with your study's details and check every
@@ -95,7 +95,7 @@ the projected rim within 3% of the rim's minor semi-axis (clipped to 3–8 px) o
 an image edge, and `e` is the median offset of matched hole centres in hole
 radii. Holes were matched to candidates one to one
 within 2.2 hole radii. A fit was accepted automatically when it scored at least
-**[95]**, its median hole offset was at most 0.20 hole radii, and at least 60%
+**[90]**, its median hole offset was at most 0.20 hole radii, and at least 60%
 of the model's holes matched a detected hole. Every other fit was inspected in
 the registration window and corrected or explicitly approved before analysis;
 unapproved fits were not analysed. **[Report how many fits were accepted
@@ -218,7 +218,7 @@ used.
 | Registration | `estimate_ring_radius` | true | read the ring radius from each video (stage E) |
 | Registration | `use_background`, `background_method`, `background_samples` | true, median, 25 | background image for fitting |
 | Registration | `sensitivity` | 1.0 | edge and hole detection sensitivity (0.25–3) |
-| Registration | `min_goodness_of_fit` | 95 | quality score needed for automatic acceptance |
+| Registration | `min_goodness_of_fit` | 90 | quality score needed for automatic acceptance |
 | Registration | Maximum median hole offset | 0.20 | hole radii, for automatic acceptance |
 | Registration | Minimum matched holes | 60% | of model holes, for automatic acceptance |
 | Registration | Ring-radius estimate limits | 25%, 1.2%, 0.08 | minimum rays with rim found; maximum rim spread; maximum change |
@@ -264,6 +264,8 @@ used.
   `Maze_manually_adjusted` in `all_indices.csv`).
 - **Warnings.** The analysis notes, but does not exclude, trials in which both
   centroids are missing for more than 2 s within the central 90% of the trial,
+  frames without a centroid pair within the central 95%, trials without a marked
+  start or end,
   frames with ambiguous hole assignment, and escape-hole clicks farther than
   `max(2 × hole radius, ½ × closest hole spacing)` from the nearest hole.
 - **Precision.** Calculations use 64-bit floating point. Exported tables are

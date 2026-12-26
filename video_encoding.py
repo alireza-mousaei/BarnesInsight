@@ -12,6 +12,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_orientation import clockwise_rotation, upright, upright_size
+
 NVENC_PRESET_MAP = {
     "ultrafast": "p1",
     "superfast": "p2",
@@ -139,8 +141,9 @@ class H264Writer:
 def open_video_frames(path):
     """Open a video for multithreaded decoding.
 
-    Returns ``(container, stream, width, height, fps, frame_count)``; ``fps``
-    and ``frame_count`` come from the stream header and may be 0 when unknown.
+    Returns ``(container, stream, width, height, fps, frame_count)``. The size
+    is that of the upright frame; ``fps`` and ``frame_count`` come from the
+    stream header and may be 0 when unknown.
     """
     import av
 
@@ -155,11 +158,15 @@ def open_video_frames(path):
     stream.thread_type = "AUTO"
     ctx = stream.codec_context
     fps = float(stream.average_rate) if stream.average_rate else 0.0
-    return container, stream, int(ctx.width), int(ctx.height), fps, int(stream.frames or 0)
+    width, height = upright_size(int(ctx.width), int(ctx.height), clockwise_rotation(path))
+    return container, stream, width, height, fps, int(stream.frames or 0)
 
 
-def decoded_frames(container, stream):
-    """Yield ``(bgr image, seconds since the first frame or None)`` in presentation order."""
+def decoded_frames(container, stream, rotation=0):
+    """Yield ``(bgr image, seconds since the first frame or None)`` in presentation order.
+
+    Pass the video's ``video_orientation.clockwise_rotation`` to get upright images.
+    """
     first = None
     for frame in container.decode(stream):
         seconds = None
@@ -167,4 +174,4 @@ def decoded_frames(container, stream):
             time = frame.pts * frame.time_base
             first = time if first is None else first
             seconds = time - first
-        yield frame.to_ndarray(format="bgr24"), seconds
+        yield upright(frame.to_ndarray(format="bgr24"), rotation), seconds

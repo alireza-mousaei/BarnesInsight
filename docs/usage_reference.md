@@ -32,7 +32,8 @@ is created or loaded.
 
 - **`project_config.yaml`**: analysis settings. It starts as a commented copy
   of [`default_project_config.yaml`](../default_project_config.yaml); any
-  setting missing from it takes the default. Saving from Python
+  setting missing from it takes the default. A name that is not a setting,
+  such as a misspelled one, is ignored with a warning. Saving from Python
   (`save_project_config`) drops the comments, so edit the file by hand where
   you can.
 - **`video_config.csv`**: one row per video with `video` (path),
@@ -45,6 +46,12 @@ is created or loaded.
   mouse entered the escape box (`True`/`False`; `yes`/`no` and `1`/`0` are also
   read, and an empty cell means not recorded). `mark_start_end` adds it the
   first time it saves a choice; files without it are read as before.
+
+**Rotated videos.** Phones and some cameras store frames sideways or upside
+down, with metadata that tells players how to turn them. Every step uses the
+upright frame, as DeepLabCut does, and exported videos are upright. A maze file
+fitted for such a video before version 1.0.1 used the stored frame; the
+analysis refuses it and asks you to fit that maze again.
 
 **Pose files.** Each video's DLC file is expected in the project folder as
 `<video name><DLC_suffix>.csv` (or `.h5`/`.hdf5`), unless `dlc_file` gives its
@@ -185,7 +192,7 @@ explains when to change them.
 | `initial_orientation_deg` | `null` | Optional hint for the rotation of the hole pattern |
 | `optimize_template_radii` | `false` | Also fit `ring_radius` and `hole_radius` freely |
 | `refine_local` | `true` | Fit hole ellipses and check for [shape and radius outliers](maze_registration.md#how-the-hole-outlines-are-checked) |
-| `min_goodness_of_fit` | 95.0 | Quality score (0–100) needed for automatic acceptance |
+| `min_goodness_of_fit` | 90.0 | Quality score (0–100) needed for automatic acceptance |
 | `numbering_direction` | `clockwise` | Direction of hole numbers in the image |
 
 `ring_radius + hole_radius` may not exceed 1.08.
@@ -346,16 +353,19 @@ function re-runs analysis or changes the source files.
 
 ## Warnings and notes
 
-These do not change the data or stop the analysis; most are also written to
-`Notes`.
+These do not change the data or stop the analysis. They are shown on the
+console, and those about a trial's scoring are also written to `Notes`.
 
 | Warning | When |
 | --- | --- |
 | Maze fit status note | The fit's status is not `good`, or it was approved by a person below the threshold |
 | `EscapeHoleMatchWarning` | The clicked escape position is farther than `max(2 × hole radius, ½ × closest hole spacing)` from the nearest hole |
 | `MissingMouseCoordinatesWarning` | Both centroids are missing for more than 2 s within the middle 90% of the trial |
-| Coverage note | Some trial frames lack a usable centroid pair (after reconstruction) |
+| Coverage note | Some frames in the middle 95% of the trial, between its marked start and end, lack a usable centroid pair (after reconstruction) |
 | Ambiguous assignment note | Frames up to the first escape-hole visit where competing holes tied |
+| No trial marked | Neither the start nor the end of the trial was marked: it is scored from the first frame to the last, or up to `max_trial_duration` |
+| `MissingVideoWarning` | `run_project` or `annotate_processed_videos` did not find a video file. The video is skipped and recorded as `missing` in the run report |
+| `UnknownSettingWarning` | `project_config.yaml` has a name that is not a setting, often a misspelling. The closest setting name is suggested |
 
 A trial with no usable centroid pair at all, or a maze file that does not match
 the video's size or `num_of_holes`, stops that video's analysis with an error.
@@ -363,7 +373,9 @@ the video's size or `num_of_holes`, stops that video's analysis with an error.
 ## Reproducibility reports
 
 Each `run_project` call writes `run_reports/run_<time>.json` and a readable
-`.log`. They record:
+`.log`. So does each `annotate_processed_videos` call, with `kind` set to
+`annotation` and each video's outcome (completed, reused, skipped or missing).
+Analysis reports record:
 
 - the effective settings, the project YAML and `video_config.csv` as read;
 - for each video, the pose and maze files used (with content hashes), trial
@@ -429,10 +441,12 @@ value. Once both ends are marked, it is ticked automatically when the trial is
 shorter than 90% of `max_trial_duration` (162 s for the default 180 s), and an
 automatic tick is taken back if you then mark a longer trial. Untick it when
 the trial ended early without entry (for example, the recording stopped or the
-mouse found the hole but did not go in), and tick it yourself when the mouse
-went in during the last 10% of the time limit. Once you click the checkbox, your
+mouse found the hole but did not go in). Once you click the checkbox, your
 choice is kept. **Done** saves the bounds and this choice. **Abort labeling** is
 always available.
+
+> **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+> yourself. Otherwise the trial is saved as not escaped.
 
 ## Review videos
 

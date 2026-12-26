@@ -63,6 +63,8 @@ workflow.save_project_config(project_path, config)
 
 `load_project_config` returns the defaults overlaid with the project's
 `project_config.yaml` as a dictionary (creating the file if it is missing).
+Names in the file that are not settings are ignored with a
+`project_config.UnknownSettingWarning`, which suggests the closest setting.
 `save_project_config` writes a dictionary back. Saving drops the comments of
 the template; editing the YAML file by hand keeps them.
 
@@ -116,6 +118,9 @@ time it is needed, and pre-fills the checkbox next time. **Abort labeling** stop
 batch. Resume opens only videos without valid bounds, so to add the escape
 choice to videos marked earlier, fill the `escaped` column by hand or redo
 them with `on_existing="overwrite"`.
+
+> **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+> yourself. Otherwise the trial is saved as not escaped.
 
 ### `move_matching_dlc_files`
 
@@ -236,6 +241,8 @@ Detections** saves the active video. **Save all detections** saves every
 unsaved entry in the open session. Both run in the background. The window
 saves each JSON and QC image in the project, or just the JSON beside the
 video when opened on videos alone. See the [review guide](maze_registration.md#using-the-review-window).
+Saving a fit with a low score asks you to approve it, and closing with unsaved
+edits asks whether to save or discard them.
 
 ### `save_maze_qc`
 
@@ -283,6 +290,10 @@ progress bar counts videos in project order, including reused or skipped ones.
 - A video that fails is recorded in `all_indices.csv` (error in `Notes`) and in
   the run report, and the remaining videos are analyzed. `stop_on_error=True`
   stops at the first failure.
+- A video file that cannot be found is skipped with a
+  `quality_checks.MissingVideoWarning` and recorded as `missing` in the run
+  report. Videos with no trial start or end marked give a warning and are
+  scored from their first frame to the last, or up to `max_trial_duration`.
 - Resume keeps videos whose recorded inputs, settings and outputs are
   unchanged and analyzes the rest.
 
@@ -328,7 +339,9 @@ resolution, each frame at its original presentation time. The overlay shows
 the maze rim and holes (colored by state), the two body centroids and, with
 `show_live_indices=True`, a running error count and "Escape hole found!" once
 the escape hole has been visited. Videos whose analysis is incomplete or whose
-outputs changed since analysis are skipped.
+outputs changed since analysis are skipped. So are missing video files, with a
+`quality_checks.MissingVideoWarning`. A report under `run_reports/` records the
+outcome of each video.
 
 The scoreboard uses white for reference errors, red for working errors and
 orange for repetitive errors. Set `hardware=True` to try NVIDIA NVENC encoding.
@@ -472,7 +485,7 @@ listed in the maze file and returns it with a description.
 
 ```python
 template = reg_core.MazeTemplateConfig(num_holes=40, ring_radius=0.88, hole_radius=0.045)
-options = reg_core.RegistrationOptions(min_goodness_of_fit=95.0)
+options = reg_core.RegistrationOptions(min_goodness_of_fit=90.0)
 background, frames_used = reg_core.estimate_background_image("trial.mp4", 25, method="median")
 result = reg_core.auto_register_maze(background, template, options)
 print(result.quality.status, result.quality.heuristic_score)
@@ -489,7 +502,7 @@ finds fainter edges and holes), `initial_diameter_px` and
 `initial_orientation_deg` (optional hints), `optimize_template_radii` (fit the
 ring and hole radii as well), `estimate_ring_radius` (read the ring radius from
 the image; default `True`), `refine_local` (per-hole ellipses),
-`min_goodness_of_fit` (default 95) and the residual weights.
+`min_goodness_of_fit` (default 90) and the residual weights.
 
 **`auto_register_maze(image, config=None, options=None, *, initial_homography=None, registration_source=None, progress=None, cancelled=None)`**
 fits the maze to a BGR or grayscale image and returns a
@@ -652,7 +665,7 @@ automatically.
 | --- | --- |
 | `python maze_registration.py [project folder or videos …] [--registration maze.json]` | Maze review window ([guide](maze_registration.md)) |
 | `python barnes_perspective.py [video] [--calibration correction.json]` | Perspective correction and export ([guide](perspective.md)) |
-| `python pyqt_player.py [video]` | Trial-marking player; prints the selected frames |
+| `python pyqt_player.py video` | Trial-marking player; prints the selected frames |
 | `python widget.py video` | Escape-hole selection; prints the clicked position |
 | `python install.py [--test] [--environment DIR]` | Create a virtual environment ([installation](installation.md)) |
 | `python scripts/run_checks.py` | Run the test suite and save diagnostics in `test-results/` |

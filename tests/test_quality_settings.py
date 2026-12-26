@@ -13,8 +13,10 @@ import pandas as pd
 import yaml
 
 from dlc_processing import dlc_to_centroids, filter_dlc_detections, confidence_weight
-from project_config import DEFAULT_CONFIG_PATH, load_default_config, config_mapping, normalize_video_config
-from quality_checks import MissingMouseCoordinatesWarning, warn_missing_mouse_coordinates
+from project_config import (
+    DEFAULT_CONFIG_PATH, UnknownSettingWarning, config_mapping, load_default_config, normalize_video_config,
+)
+from quality_checks import MissingMouseCoordinatesWarning, trial_quality_notes, warn_missing_mouse_coordinates
 from tests.helpers import detections, maze
 from video_timing import VideoTiming
 import workflow
@@ -53,6 +55,32 @@ class ConfigurationTests(unittest.TestCase):
             text = (project / workflow.CONFIG_FILE).read_text()
             self.assertIn('# Accepted-keypoint weights use the fixed, endpoint-normalized double sigmoid:', text)
             self.assertIn('# Automatic geometric maze registration settings', text)
+
+    def test_misspelled_settings_warn_with_a_suggestion_and_use_the_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            path = project / workflow.CONFIG_FILE
+            path.write_text("critical_angel: 30\nhotspot_radius: 20\nzzz: 1\n"
+                            "maze_registration:\n  sensitivty: 2.0\n  hole_radius: 0.05\n")
+            with self.assertWarns(UnknownSettingWarning) as caught:
+                config = workflow.load_project_config(project)
+            message = str(caught.warning)
+            self.assertIn(str(path), message)
+            self.assertIn("'critical_angel' (did you mean 'critical_angle'?)", message)
+            self.assertIn("'maze_registration.sensitivty' (did you mean 'maze_registration.sensitivity'?)", message)
+            self.assertIn("unknown setting 'zzz';", message)
+            self.assertNotIn("hotspot_radius", message)
+            self.assertEqual((config["critical_angle"], config["hotspot_radius"]), (45, 20))
+            self.assertEqual(config["maze_registration"]["sensitivity"], 1.0)
+            self.assertEqual(config["maze_registration"]["hole_radius"], 0.05)
+
+            # Complete, partial and older files with only real settings do not warn.
+            for text in (DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"), "num_of_holes: 20\n", "toolkit_version: 0.9\n",
+                         "maze_registration: null\n"):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(text=text[:30]), warnings.catch_warnings():
+                    warnings.simplefilter("error", UnknownSettingWarning)
+                    workflow.load_project_config(project)
 
     def test_settings_require_a_mapping_and_preserve_metadata_without_migration(self):
         for settings in ([], "not a mapping", None):
@@ -248,6 +276,25 @@ class MissingMouseQualityTests(unittest.TestCase):
         missing = [w for w in caught if issubclass(w.category, MissingMouseCoordinatesWarning)]
         self.assertEqual(len(missing), 1)
         self.assertTrue(result.loc[20:45, ["Anterior_X", "Posterior_X"]].isna().all().all())
+
+    def test_coverage_is_checked_in_the_middle_of_the_trial_only(self):
+        # 1001 trial frames, 100 to 1100: the outer 2.5% (25 frames) at each end is ignored.
+        frames = np.arange(100, 1101)
+        whole = centroids(0, 1200)
+        self.assertEqual(trial_quality_notes(whole, frames), "n/a")
+        outside = lose_mouse(lose_mouse(whole, 0, 124), 1076, 1200)
+        self.assertEqual(trial_quality_notes(outside, frames), "n/a")
+        for lost in (125, 600, 1075):
+            with self.subTest(lost=lost):
+                notes = trial_quality_notes(lose_mouse(outside, lost, lost), frames)
+                self.assertIn("950/951 frames (99.9%) in the middle 95% of the trial", notes)
+        # One of the two centroids is not enough, and absent rows count as missing.
+        self.assertIn("949/951", trial_quality_notes(lose_mouse(whole, 300, 301, ["Anterior_X"]), frames))
+        self.assertIn("949/951", trial_quality_notes(whole[~whole.Frame.isin([300, 301])], frames))
+        # Tracking at the edges still counts as usable tracking.
+        notes = trial_quality_notes(lose_mouse(whole, 125, 1075), frames)
+        self.assertIn(" 0/951 ", notes)
+        self.assertNotIn("No usable", notes)
 
     def test_duplicate_centroid_frames_raise_without_deprecation_warning(self):
         data = pd.concat([centroids(end=20), centroids(end=0)], ignore_index=True)

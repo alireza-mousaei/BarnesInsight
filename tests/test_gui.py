@@ -200,6 +200,12 @@ class MarkerLoadingTests(unittest.TestCase):
 
 
 class FramePreviewTests(unittest.TestCase):
+    def assert_seeks(self, cap, *frames):
+        """Only these seeks were made, on a capture set to return upright frames."""
+        calls = [call.args for call in cap.set.call_args_list]
+        self.assertEqual(calls[0], (widget.cv2.CAP_PROP_ORIENTATION_AUTO, 1))
+        self.assertEqual(calls[1:], [(widget.cv2.CAP_PROP_POS_FRAMES, frame) for frame in frames])
+
     def test_random_preview_seeks_once_without_loading_the_analysis_clock(self):
         frame = np.zeros((8, 16, 3), np.uint8)
         for config in (None, {'frame_rate_mode': 'constant'}, {'frame_rate_mode': 'variable'}):
@@ -212,7 +218,7 @@ class FramePreviewTests(unittest.TestCase):
                      patch('video_timing.load_video_timing', side_effect=AssertionError('no analysis clock')):
                     self.assertIs(widget.display_random_frame(Path('trial.mp4'), config), frame)
                 choose.assert_called_once_with(0, 5399)
-                cap.set.assert_called_once_with(widget.cv2.CAP_PROP_POS_FRAMES, 4050)
+                self.assert_seeks(cap, 4050)
                 cap.grab.assert_not_called()
                 cap.read.assert_called_once_with()
                 cap.release.assert_called_once_with()
@@ -228,7 +234,7 @@ class FramePreviewTests(unittest.TestCase):
                      patch.object(widget.random, 'randint') as choose:
                     self.assertIs(widget.display_random_frame('trial.mp4'), frame)
                 choose.assert_not_called()
-                cap.set.assert_not_called()
+                self.assert_seeks(cap)
                 cap.read.assert_called_once_with()
                 cap.release.assert_called_once_with()
         cap = Mock()
@@ -237,8 +243,7 @@ class FramePreviewTests(unittest.TestCase):
         with patch.object(widget.cv2, 'VideoCapture', return_value=cap), \
              patch.object(widget.random, 'randint', return_value=4050):
             self.assertIs(widget.display_random_frame('trial.mp4'), frame)
-        self.assertEqual([call.args for call in cap.set.call_args_list],
-                         [(widget.cv2.CAP_PROP_POS_FRAMES, 4050), (widget.cv2.CAP_PROP_POS_FRAMES, 0)])
+        self.assert_seeks(cap, 4050, 0)
         self.assertEqual(cap.read.call_count, 2)
         cap.release.assert_called_once_with()
 

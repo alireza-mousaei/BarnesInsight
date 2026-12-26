@@ -74,6 +74,7 @@ import barnes_perspective as bp
 import maze_registration_core as core
 from output_files import same_file
 from project_config import HOLE_RADIUS_RANGE, MAX_RING_PLUS_HOLE, NUM_HOLES_RANGE, RING_RADIUS_RANGE, VIDEO_EXTENSIONS
+from video_orientation import open_upright_capture
 
 
 VIDEO_FILTER = "Video files (*.mp4 *.avi *.mov *.mkv *.m4v);;All files (*)"
@@ -508,7 +509,7 @@ distortion, and saves `<video>_maze.json` for `workflow.run_project()`.
 2. **Background Image**: Click **Generate Background** to fit the median of **Samples**
    frames. A stationary mouse may still be visible. The analysis uses this method by default.
 3. **Click `Auto Fit Maze`**: Fits the rim and all holes from scratch. Set **Holes** to your
-   maze's hole count first. If the fit scores below **Min fit score** (default `95`), the
+   maze's hole count first. If the fit scores below **Min fit score** (default `90`), the
    solver tries further search strategies.
 4. **Adjust Global Alignment (if needed)**:
    - Drag **`A–D`** handles to adjust perspective corners, drag **`+`** to move the whole maze,
@@ -529,10 +530,13 @@ distortion, and saves `<video>_maze.json` for `workflow.run_project()`.
    session. You can continue reviewing during the save. Later edits stay unsaved.
    Each fit goes to `<video>_maze.json` in the project folder with a QC image in
    `run_reports/maze_qc/`. With no project open, the JSON goes beside the video.
-   If the fit is below the automatic acceptance threshold, you are asked to
-   **Approve for Analysis** (only if the outline and every hole match the video) or
-   **Save Without Approval**. The analysis refuses unapproved fits below the threshold.
+   If the fit score is low or another automatic check failed, you are asked to
+   **Approve for Analysis** or **Save Without Approval**. The score is not error-free: approve
+   the fit if the outline and every hole match the video. The analysis uses approved fits as
+   they are and refuses the others.
    Cancel skips the named video. Automatic detection keeps saved files unless told to replace them.
+   Closing the window, or opening other videos, with unsaved edits asks whether to save or
+   discard them.
 
 ## Shortcuts
 - `F1`: This help
@@ -594,6 +598,7 @@ class MazeRegistrationWindow(QMainWindow):
         self.auto_result: core.MazeRegistrationResult | None = None
         self.result: core.MazeRegistrationResult | None = None
         self._active_worker: TaskWorker | None = None
+        self._after_save: Callable[[], Any] | None = None  # Runs once every edit is saved.
         self._save_worker: _DetectionWriter | None = None
         self._cached_fields_key: tuple[Any, ...] | None = None
         self._cached_fields: Any | None = None
@@ -946,7 +951,7 @@ class MazeRegistrationWindow(QMainWindow):
         self.spin_min_gof.setRange(0.0, 100.0)
         self.spin_min_gof.setSingleStep(1.0)
         self.spin_min_gof.setDecimals(1)
-        self.spin_min_gof.setValue(95.0)
+        self.spin_min_gof.setValue(core.DEFAULT_MIN_GOODNESS_OF_FIT)
         self.spin_min_gof.setSuffix("%")
         self.spin_min_gof.setToolTip(
             "Minimum goodness-of-fit threshold (0–100%). Auto Fit iterates further if the initial "
@@ -1640,6 +1645,11 @@ class MazeRegistrationWindow(QMainWindow):
                 resolved.append(vp)
         if not resolved:
             return
+        if not self._settle_unsaved_edits(
+            "opening other videos",
+            lambda: self.open_batch(resolved, project_path=project_path, config=config),
+        ):
+            return
 
         self.project_path = Path(project_path).resolve() if project_path is not None else None
         if config is not None:
@@ -1659,6 +1669,7 @@ class MazeRegistrationWindow(QMainWindow):
         self.video_batch = resolved
         self.batch_index = -1
         self._batch_states.clear()
+        self._dirty = False
         self.go_to_video(0)
 
     def prev_video(self) -> bool:
@@ -1707,10 +1718,10 @@ class MazeRegistrationWindow(QMainWindow):
                 self.load_registration(canonical_json, warn_mismatch=True)
                 self._dirty = False
             except Exception as exc:
+                self._init_unfitted_for_current_video()
                 self.statusBar().showMessage(
                     f"Could not load existing {canonical_json.name} ({exc}); showing unfitted template."
                 )
-                self._init_unfitted_for_current_video()
         else:
             self._init_unfitted_for_current_video()
 
@@ -1736,12 +1747,10 @@ class MazeRegistrationWindow(QMainWindow):
             QMessageBox.warning(self, "Video Not Found", f"Video does not exist:\n{src}")
             return False
 
-        cap = cv2.VideoCapture(str(src))
+        cap = open_upright_capture(src)
         if not cap.isOpened():
             QMessageBox.critical(self, "Open Video Failed", f"Could not open video:\n{src}")
             return False
-        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
 
         self.play_timer.stop()
         self.btn_play.setText("Play")
@@ -2394,6 +2403,12 @@ class MazeRegistrationWindow(QMainWindow):
             self.quality_timer.stop()
             self._recompute_live_quality()
 
+    def _score_before_saving(self) -> None:
+        """Bring the score up to date, and score a maze never compared with the video."""
+        self._flush_pending_quality()
+        if self.result is not None and not core.is_scored(self.result.quality) and self._active_image() is not None:
+            self._recompute_live_quality()
+
     def _recompute_live_quality(self) -> None:
         if self.result is None:
             return
@@ -2529,7 +2544,7 @@ class MazeRegistrationWindow(QMainWindow):
         self._update_button_states()
 
     def _update_quality_panel(self) -> None:
-        if self.result is None or self.result.quality is None:
+        if self.result is None or not core.is_scored(self.result.quality):
             self.lbl_status_badge.setText("Unfitted")
             self.lbl_status_badge.setStyleSheet(
                 "padding: 4px 10px; border-radius: 10px; background-color: #3a404a; color: #e6ebf2; font-weight: bold;"
@@ -2538,23 +2553,10 @@ class MazeRegistrationWindow(QMainWindow):
             return
 
         q = self.result.quality
-        # A fit can pass the score threshold and still need review when its holes
-        # sit beside the detected ones or too few of them match a detected hole.
-        below_text = "Below Threshold"
-        if (
-            q.status == "below_threshold_needs_review"
-            and q.heuristic_score >= self.result.options.min_goodness_of_fit
-        ):
-            offset = q.hole_center_normalized_error
-            below_text = (
-                "Holes Offset"
-                if offset is not None and offset > core.MAX_ACCEPTED_HOLE_OFFSET
-                else "Holes Unmatched"
-            )
         badge_map = {
             "good": ("Good Fit", "#1b7a4b", "#ffffff"),
             "acceptable_needs_review": ("Needs Review", "#b37400", "#ffffff"),
-            "below_threshold_needs_review": (below_text, "#b37400", "#ffffff"),
+            "below_threshold_needs_review": (_review_label(self.result), "#b37400", "#ffffff"),
             "poor": ("Poor Fit", "#a62b2b", "#ffffff"),
         }
         badge_text, bg_col, fg_col = badge_map.get(q.status, (q.status, "#3a404a", "#ffffff"))
@@ -2580,7 +2582,9 @@ class MazeRegistrationWindow(QMainWindow):
             weak_preview = "None"
 
         notes_html = "".join(f"<li>{n}</li>" for n in q.notes[:4]) if q.notes else "<li>No warnings.</li>"
-        verdict = "Accepted" if q.accepted else (below_text if q.status == "below_threshold_needs_review" else "Rejected")
+        verdict = "Accepted" if q.accepted else (
+            _review_label(self.result) if q.status == "below_threshold_needs_review" else "Rejected"
+        )
         html = (
             f"<b>Measured Metrics</b><br>"
             f"• Valid: <b>{'Yes' if q.geometric_valid else 'NO'}</b> | "
@@ -2648,26 +2652,38 @@ class MazeRegistrationWindow(QMainWindow):
     def _approval_decision(
         self, result: core.MazeRegistrationResult | None = None, video: Path | None = None,
     ) -> bool | None:
-        """Ask whether a fit below the acceptance threshold may be used for scoring.
+        """Ask whether a fit that failed the automatic checks may be used for scoring.
 
         Returns True to approve, False to save without approval, None to cancel.
-        Fits that pass the automatic check are approved by saving them.
+        Fits that pass the automatic checks are approved by saving them.
         """
         result = self.result if result is None else result
         q = result.quality if result is not None else None
-        if q is not None and q.accepted:
+        scored = core.is_scored(q)
+        if scored and q.accepted:
             return True
-        status = "unknown" if q is None else q.status
-        score = "" if q is None else f" (score {q.heuristic_score:.1f})"
+        if not scored:
+            reason = "This maze was not compared with the video, so it has no fit score."
+        elif q.heuristic_score < result.options.min_goodness_of_fit:
+            reason = (
+                f"Low fit score: {q.heuristic_score:.1f} out of 100. "
+                f"The threshold is {result.options.min_goodness_of_fit:g}."
+            )
+        else:
+            reason = f"Fit score {q.heuristic_score:.1f} out of 100, but a check failed: {_review_label(result)}."
+        source = result.registration_source if result is not None else {}
+        if source.get("method") == "unfitted_template" and not source.get("manually_adjusted"):
+            reason += "\n\nThis is still the starting circle. The maze has not been fitted."
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Approve Maze Fit?")
         if video is not None:
             box.setInformativeText(str(video))
         box.setText(
-            f"This fit is below the automatic acceptance threshold: {status}{score}.\n\n"
-            "Analysis refuses fits like this unless you approve them. Approve only if the "
-            "outline and every hole match the video."
+            f"{reason}\n\n"
+            "The score is not error-free. If the outline and every hole match the video, approve "
+            "the fit and the analysis will use it as it is. If you save without approval, the "
+            "analysis refuses it."
         )
         approve = box.addButton("Approve for Analysis", QMessageBox.ButtonRole.AcceptRole)
         unapproved = box.addButton("Save Without Approval", QMessageBox.ButtonRole.DestructiveRole)
@@ -2697,7 +2713,7 @@ class MazeRegistrationWindow(QMainWindow):
     def _start_detection_save(self, *, all_unsaved: bool) -> None:
         if self._save_worker is not None or self._active_worker is not None:
             return
-        self._flush_pending_quality()
+        self._score_before_saving()
         self._save_current_batch_state()
         jobs = []
         skipped = 0
@@ -2748,9 +2764,53 @@ class MazeRegistrationWindow(QMainWindow):
             self.statusBar().showMessage(message)
             if writer.errors:
                 QMessageBox.warning(self, "Detection save warnings", message + "\n\n" + "\n".join(writer.errors))
+            after_save, self._after_save = self._after_save, None
+            if after_save is not None and not self._unsaved_videos():
+                after_save()
 
         writer.finished.connect(finished)
         writer.start()
+
+    def _unsaved_videos(self) -> list[str]:
+        """Names of the videos, or the loaded maze file, with edits that are not saved."""
+        self._flush_pending_quality()
+        self._save_current_batch_state()
+        if self.video_batch:
+            return [self.video_batch[i].name for i, state in sorted(self._batch_states.items()) if state["dirty"]]
+        return ["the loaded maze file"] if self._dirty and self.result is not None else []
+
+    def _settle_unsaved_edits(self, action: str, then: Callable[[], Any]) -> bool:
+        """Offer to save or discard unsaved edits before *action*; True to go ahead now.
+
+        Saving runs in the background, so choosing it returns False and calls
+        *then* once every edit is saved. If a save fails or is skipped, the
+        window stays as it is.
+        """
+        unsaved = self._unsaved_videos()
+        if not unsaved:
+            return True
+        names = "\n".join(unsaved[:10]) + (f"\n…and {len(unsaved) - 10} more" if len(unsaved) > 10 else "")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Unsaved Edits")
+        box.setText(f"Save your maze edits before {action}?")
+        box.setInformativeText(f"Edits are not saved for:\n{names}")
+        save = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(save)
+        box.exec()
+        if box.clickedButton() is discard:
+            return True
+        if box.clickedButton() is save:
+            if not self.video_batch:
+                self.choose_and_save_registration()
+                return not self._dirty
+            self._after_save = then
+            self._start_detection_save(all_unsaved=True)
+            if self._save_worker is None:  # Every video was skipped.
+                self._after_save = None
+        return False
 
     def _detection_saved(self, job: _DetectionSave) -> None:
         """Apply review metadata only to the version that was actually written."""
@@ -2773,7 +2833,7 @@ class MazeRegistrationWindow(QMainWindow):
             raise RuntimeError("No registration result available to save.")
         if self._save_worker is not None:
             return None
-        self._flush_pending_quality()
+        self._score_before_saving()
         dest = Path(path)
         if not self._confirm_safe_destination(dest, allow_overwrite=overwrite):
             return None
@@ -2801,6 +2861,8 @@ class MazeRegistrationWindow(QMainWindow):
             self._save_current_batch_state()
             self._update_batch_ui()
             self._update_button_states()
+        elif self.video_path is None:
+            self._dirty = False
         self._update_quality_panel()
         state = "approved" if approved else "not approved for analysis"
         self.statusBar().showMessage(f"Saved registration JSON ({state}): {written.name}")
@@ -2815,6 +2877,8 @@ class MazeRegistrationWindow(QMainWindow):
         warn_mismatch: bool = True,
     ) -> core.MazeRegistrationResult:
         """Load a saved registration JSON file and apply it to the workspace."""
+        if self.video_path is not None:
+            core.require_upright_registration(path, self.video_path)
         loaded = core.load_registration_json(path)
         if warn_mismatch and self.video_size != (0, 0) and loaded.image_size != self.video_size:
             QMessageBox.warning(
@@ -2989,8 +3053,7 @@ class MazeRegistrationWindow(QMainWindow):
             self.statusBar().showMessage("Detections are still saving. Close the window when saving finishes.")
             return
         self.play_timer.stop()
-        self.seek_timer.stop()
-        self.quality_timer.stop()
+        self.btn_play.setText("Play")
         if self._active_worker is not None and self._active_worker.isRunning():
             reply = QMessageBox.question(
                 self,
@@ -3004,11 +3067,34 @@ class MazeRegistrationWindow(QMainWindow):
                 return
             self._active_worker.cancel()
             self._active_worker.wait(4000)
+            QApplication.processEvents()  # Let the cancelled task clean up.
+        if not self._settle_unsaved_edits("closing", self.close):
+            event.ignore()
+            return
+        self.seek_timer.stop()
+        self.quality_timer.stop()
         if self.cap is not None:
             self.cap.release()
             self.cap = None
         self.closed.emit()
         event.accept()
+
+
+def _review_label(result: core.MazeRegistrationResult) -> str:
+    """Which automatic check a fit failed, in two words.
+
+    A fit can pass the score threshold and still need review when its holes sit
+    beside the detected ones or too few of them match a detected hole.
+    """
+    q = result.quality
+    if q.status == "poor":
+        return "Poor Fit"
+    if q.heuristic_score < result.options.min_goodness_of_fit:
+        return "Below Threshold"
+    offset = q.hole_center_normalized_error
+    if offset is not None and offset > core.MAX_ACCEPTED_HOLE_OFFSET:
+        return "Holes Offset"
+    return "Holes Unmatched"
 
 
 def launch_batch_registration(

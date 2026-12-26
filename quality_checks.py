@@ -9,27 +9,42 @@ class MissingMouseCoordinatesWarning(UserWarning):
 
 
 class AnalysisQualityWarning(UserWarning):
-    """Scoring has ambiguous visits or no usable tracking observations."""
+    """Scoring has ambiguous visits, unmarked trials or no usable tracking observations."""
+
+
+class MissingVideoWarning(UserWarning):
+    """A video listed in the project was not found and is skipped."""
 
 
 class EscapeHoleMatchWarning(AnalysisQualityWarning):
     """Selected escape-hole coordinates are unexpectedly far from the matched hole."""
 
 
+# Share of a trial's frames, around its middle, that the coverage note looks at.
+# The mouse is often out of view at the very start and end.
+COVERAGE_SHARE = 0.95
+
+
 def trial_quality_notes(data, frames, *, ambiguous_frames=()):
     """Describe coverage and frames left unassigned by exclusive hole selection.
 
-    Coverage describes usable pairs after centroid reconstruction, not the
-    fraction of independently observed DLC points. Missing table rows count.
+    *frames* are the trial's frames, from its marked start to its end. Coverage
+    is checked in the middle 95% of them. It describes usable pairs after
+    centroid reconstruction, not the fraction of independently observed DLC
+    points. Missing table rows count.
     """
     notes = []
     coordinates = data[["Anterior_X", "Anterior_Y", "Posterior_X", "Posterior_Y"]].to_numpy(dtype=float)
-    usable = data.loc[np.isfinite(coordinates).all(axis=1), "Frame"].nunique()
-    if usable < len(frames):
-        notes.append(f"Paired centroid coverage after reconstruction: {usable}/{len(frames)} "
-                     f"frames ({100 * usable / len(frames):.1f}%). Missing pose is treated as "
+    usable = data.loc[np.isfinite(coordinates).all(axis=1), "Frame"].unique()
+    edge = int((1 - COVERAGE_SHARE) / 2 * len(frames))
+    middle = np.asarray(frames)[edge:len(frames) - edge]
+    covered = int(np.isin(middle, usable).sum())
+    if covered < len(middle):
+        notes.append(f"Paired centroid coverage after reconstruction: {covered}/{len(middle)} "
+                     f"frames ({100 * covered / len(middle):.1f}%) in the middle "
+                     f"{COVERAGE_SHARE:.0%} of the trial. Missing pose is treated as "
                      "no interaction; distance bridges gaps between usable positions.")
-    if not usable:
+    if not len(usable):
         warnings.warn("No usable centroid pairs: zero indices cannot establish inactivity.",
                       AnalysisQualityWarning, stacklevel=2)
     if len(ambiguous_frames):

@@ -10,7 +10,7 @@ import venv
 
 
 ROOT = Path(__file__).resolve().parent
-SUPPORTED_PYTHON = {(3, 11), (3, 12)}
+SUPPORTED_PYTHON = {(3, 12)}
 
 
 def environment_python(directory):
@@ -23,7 +23,7 @@ def main():
     parser.add_argument('--environment', type=Path, default=ROOT / '.venv', help='Virtual environment directory (default: .venv beside this script)')
     args = parser.parse_args()
     if sys.version_info[:2] not in SUPPORTED_PYTHON:
-        parser.error('Use Python 3.11 or 3.12 to create the tested toolkit environment.')
+        parser.error('Use Python 3.12 to create the tested toolkit environment.')
     missing = [tool for tool in ('ffmpeg', 'ffprobe') if shutil.which(tool) is None]
     if missing:
         parser.error('Install FFmpeg and put both ffmpeg and ffprobe on PATH first. '

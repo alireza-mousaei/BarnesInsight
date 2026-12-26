@@ -245,9 +245,9 @@ class GeometryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     trial_end_frame(0, 10, value, 180)
 
-        # Default maze registration config validates cleanly (including min_goodness_of_fit=95.0)
+        # Default maze registration config validates cleanly (including min_goodness_of_fit=90.0)
         base_cfg = load_default_config()
-        self.assertEqual(base_cfg["maze_registration"]["min_goodness_of_fit"], 95.0)
+        self.assertEqual(base_cfg["maze_registration"]["min_goodness_of_fit"], 90.0)
         validate_maze_config(base_cfg)
 
         for ok_gof in (0.0, 80.5, 95.0, 100.0, None):

@@ -616,7 +616,7 @@ def mark_video_frames(video_path=None, frame_rate=None, frame_rate_mode=None, *,
     Parameters
     ----------
     video_path:
-        Video to open. ``None`` asks for a file.
+        Video to open.
     frame_rate, frame_rate_mode:
         Override the default ``video_fps`` and ``frame_rate_mode`` settings so
         frame numbers match the analysis. ``workflow.mark_start_end`` passes
@@ -662,8 +662,7 @@ def mark_video_frames(video_path=None, frame_rate=None, frame_rate_mode=None, *,
 
 # Usage:
 if __name__ == '__main__':
-    # Allow the video path to be supplied on the command line.  If not
-    # provided the user will be prompted with a file dialog.
+    # The video path is supplied on the command line.
     filename = sys.argv[1] if len(sys.argv) > 1 else None
     try:
         selection = mark_video_frames(filename)
