@@ -352,7 +352,13 @@ class MazeRegistrationCoreTests(unittest.TestCase):
         )
         # Under the default min_goodness_of_fit=90.0, 25% missing holes + 25% rim occlusion
         # still aligns accurately to ground truth while flagging below_threshold_needs_review.
-        res = core.auto_register_maze(img, cfg, core.RegistrationOptions(sensitivity=1.1))
+        messages = []
+        res = core.auto_register_maze(
+            img, cfg, core.RegistrationOptions(sensitivity=1.1), progress=lambda _pct, text: messages.append(text),
+        )
+        # The search aims for 95 although a score of 90 is enough to be accepted.
+        self.assertTrue(any("< 95.0;" in text for text in messages), messages)
+        self.assertEqual(res.options.min_goodness_of_fit, 90.0)
         self.assertIsNotNone(res.quality)
         self.assertFalse(res.quality.accepted)
         self.assertEqual(res.quality.status, "below_threshold_needs_review")
@@ -2074,6 +2080,9 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 self.assertTrue(win.result.quality.accepted)
                 self.assertIsNotNone(win.save_registration(json_out))  # accepted: no prompt
                 self.assertTrue(json_out.exists())
+                self.assertIn("(Manual, Approved)" if win.result.registration_source.get("manually_adjusted")
+                              else "(Approved)", win.lbl_status_badge.text())
+                self.assertIn("#1967a6", win.lbl_status_badge.styleSheet())
                 saved_src = json.loads(json_out.read_text())["registration_source"]
                 self.assertTrue(saved_src["user_reviewed"])
                 self.assertTrue(saved_src["user_approved"])
@@ -2083,6 +2092,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 win.adjust_geometry(delta_angle_deg=1.0)
                 self.assertFalse(core.is_user_approved(win.result))
                 self.assertIn("(Manual)", win.lbl_status_badge.text())
+                self.assertNotIn("#1967a6", win.lbl_status_badge.styleSheet())
                 with mock.patch.object(win, "_approval_decision", return_value=None):
                     self.assertIsNone(win.save_registration(json_out, overwrite=True))
                 self.assertTrue(json.loads(json_out.read_text())["registration_source"]["user_approved"])

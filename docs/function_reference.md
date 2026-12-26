@@ -502,7 +502,8 @@ finds fainter edges and holes), `initial_diameter_px` and
 `initial_orientation_deg` (optional hints), `optimize_template_radii` (fit the
 ring and hole radii as well), `estimate_ring_radius` (read the ring radius from
 the image; default `True`), `refine_local` (per-hole ellipses),
-`min_goodness_of_fit` (default 90) and the residual weights.
+`min_goodness_of_fit` (score needed for acceptance, default 90; the search aims
+for at least 95) and the residual weights.
 
 **`auto_register_maze(image, config=None, options=None, *, initial_homography=None, registration_source=None, progress=None, cancelled=None)`**
 fits the maze to a BGR or grayscale image and returns a

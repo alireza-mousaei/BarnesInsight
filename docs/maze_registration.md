@@ -128,7 +128,8 @@ once, in the camera and overhead views.
     tells you before saving it. The score is not error-free, so if the outline
     and every hole match the video, choose **Approve for Analysis**: the fit is
     then used as it is. Choose **Save Without Approval** to come back
-    to it later (`run_project` refuses it until approved). **Cancel** skips
+    to it later (`run_project` refuses it until approved). The status at the
+    top right turns blue once you have approved a fit. **Cancel** skips
     the named video. Failed JSON writes leave edits unsaved. Any later edit
     clears approval. Automatic detection keeps these files unless you pass
     `replace_reviewed_maze=True`.
@@ -166,7 +167,9 @@ listed in the [usage reference](usage_reference.md#maze-registration)).
 - **`refine_local`** (default `true` in new projects) enables the hole ellipse
   fit and outlier check after the main fit.
 - **`min_goodness_of_fit`** (90): lowering it accepts more fits automatically
-  but does not override the hole-offset and matched-hole checks.
+  but does not override the hole-offset and matched-hole checks. It does not
+  shorten the search: Auto Fit tries to reach at least 95 whatever it is set
+  to, or this value if it is higher.
 - **`optimize_template_radii`**: fits ring and hole radii freely. Usually not
   needed; prefer `estimate_ring_radius`.
 - **`use_background`**, **`background_method`**, **`background_samples`**:
@@ -197,10 +200,10 @@ on the longer side.
   them on a circle is found, they are numbered in order around it (counting
   missing holes across wider gaps), and the homography is fitted to them with
   RANSAC. This rescues fits where the rim was found on the wrong edge, such as
-  the bottom of the platform's visible side. If the score is below
-  `min_goodness_of_fit`, the search widens step by step (refreshed candidates,
-  escapes from local minima, more rim proposals, a second sensitivity) and
-  stops once the threshold is reached.
+  the bottom of the platform's visible side. If the score is below 95 (or
+  `min_goodness_of_fit`, if that is higher), the search widens step by step
+  (refreshed candidates, escapes from local minima, more rim proposals, a
+  second sensitivity) and stops once that score is reached.
 - **Stage E, hole-ring refit.** The homography is refitted to the detected
   hole centres alone (three rounds of nearest-hole matching, RANSAC and least
   squares on the inliers; at least 60% of the holes must agree). The rim is

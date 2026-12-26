@@ -46,6 +46,9 @@ MAZE_JSON_SUFFIX = "_maze.json"
 BETA_MAX = 0.90
 # Fits scoring below this (0-100) go to human review unless the project sets its own value.
 DEFAULT_MIN_GOODNESS_OF_FIT = 90.0
+# Auto Fit keeps searching for a better fit until it reaches this score. Most good
+# fits score about 98; the lower threshold above only decides which fits need review.
+AUTO_FIT_TARGET_SCORE = 95.0
 # Marks a quality report made without looking at the video, so its score says nothing.
 UNSCORED_NOTE = "Geometry validated without image evidence evaluation."
 # Fits whose median hole-centre offset from the detected holes exceeds this many
@@ -3481,17 +3484,18 @@ def auto_register_maze(
 ) -> MazeRegistrationResult:
     """Automatically fit normalized maze template onto a camera frame via Stages A-E (E runs before the optional D).
 
-    If the initial fast pass scores below ``options.min_goodness_of_fit`` (default 90.0),
-    automatically escalates through targeted local-minimum escapes, broader outer-boundary
-    and hole-ring proposals, and an alternate sensitivity probe — stopping as soon as the
-    configured goodness-of-fit threshold is met.
+    If the initial fast pass scores below 95 (``AUTO_FIT_TARGET_SCORE``), automatically
+    escalates through targeted local-minimum escapes, broader outer-boundary and hole-ring
+    proposals, and an alternate sensitivity probe — stopping as soon as that score is met.
+    The best fit found is then accepted if it scores at least ``options.min_goodness_of_fit``
+    (default 90.0) and passes the other checks. A threshold above 95 is also the target.
     """
     progress_cb = progress or _noop_progress
     cfg = config or MazeTemplateConfig()
     cfg.validate()
     opts = options or RegistrationOptions()
     opts.validate()
-    target_gof = float(opts.min_goodness_of_fit)
+    target_gof = max(AUTO_FIT_TARGET_SCORE, float(opts.min_goodness_of_fit))
 
     gray_full = _to_gray_uint8(image)
     h_img, w_img = gray_full.shape[:2]

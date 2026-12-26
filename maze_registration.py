@@ -509,8 +509,9 @@ distortion, and saves `<video>_maze.json` for `workflow.run_project()`.
 2. **Background Image**: Click **Generate Background** to fit the median of **Samples**
    frames. A stationary mouse may still be visible. The analysis uses this method by default.
 3. **Click `Auto Fit Maze`**: Fits the rim and all holes from scratch. Set **Holes** to your
-   maze's hole count first. If the fit scores below **Min fit score** (default `90`), the
-   solver tries further search strategies.
+   maze's hole count first. If the fit scores below 95, the solver tries further search
+   strategies. The best fit found needs review if it scores below **Min fit score**
+   (default `90`).
 4. **Adjust Global Alignment (if needed)**:
    - Drag **`A–D`** handles to adjust perspective corners, drag **`+`** to move the whole maze,
      or use the **Rotate / Scale / Nudge** buttons.
@@ -534,6 +535,7 @@ distortion, and saves `<video>_maze.json` for `workflow.run_project()`.
    **Approve for Analysis** or **Save Without Approval**. The score is not error-free: approve
    the fit if the outline and every hole match the video. The analysis uses approved fits as
    they are and refuses the others.
+   The status at the top right turns blue once you have approved the fit. Any edit clears it.
    Cancel skips the named video. Automatic detection keeps saved files unless told to replace them.
    Closing the window, or opening other videos, with unsaved edits asks whether to save or
    discard them.
@@ -954,8 +956,8 @@ class MazeRegistrationWindow(QMainWindow):
         self.spin_min_gof.setValue(core.DEFAULT_MIN_GOODNESS_OF_FIT)
         self.spin_min_gof.setSuffix("%")
         self.spin_min_gof.setToolTip(
-            "Minimum goodness-of-fit threshold (0–100%). Auto Fit iterates further if the initial "
-            "pass scores below this target and flags fits below it for review."
+            "Fits scoring below this (0–100%) are flagged for review. Auto Fit always tries to "
+            "reach at least 95%, whatever this is set to."
         )
         form_model.addRow("Min fit score:", self.spin_min_gof)
         model_outer.addLayout(form_model)
@@ -2565,6 +2567,7 @@ class MazeRegistrationWindow(QMainWindow):
             tags.append("Manual")
         if core.is_user_approved(self.result):
             tags.append("Approved")
+            bg_col, fg_col = "#1967a6", "#ffffff"  # Blue: a person reviewed and approved this fit.
         if tags:
             badge_text = f"{badge_text} ({', '.join(tags)})"
         self.lbl_status_badge.setText(badge_text)

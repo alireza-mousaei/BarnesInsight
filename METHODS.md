@@ -65,9 +65,9 @@ regularizers. Each fit was also restarted from the detected holes alone: the
 tilt that places the candidates on a circle was estimated, the holes were
 numbered in order around that circle, and a homography was fitted to them with
 RANSAC; the better-scoring result was kept. If the quality score (below) was
-under the acceptance threshold, the search was widened (refreshed candidates,
-escapes from local minima, further rim proposals and a second detection
-sensitivity) until the threshold was reached or the options were exhausted.
+under 95, the search was widened (refreshed candidates, escapes from local
+minima, further rim proposals and a second detection sensitivity) until 95 was
+reached or the options were exhausted.
 (E) Finally, the homography was refitted to the detected hole centres alone
 (RANSAC, then least squares on the inliers; at least 60% of the holes had to
 agree). The rim was then located around this fit on the full-resolution image

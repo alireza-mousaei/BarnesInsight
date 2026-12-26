@@ -192,7 +192,7 @@ explains when to change them.
 | `initial_orientation_deg` | `null` | Optional hint for the rotation of the hole pattern |
 | `optimize_template_radii` | `false` | Also fit `ring_radius` and `hole_radius` freely |
 | `refine_local` | `true` | Fit hole ellipses and check for [shape and radius outliers](maze_registration.md#how-the-hole-outlines-are-checked) |
-| `min_goodness_of_fit` | 90.0 | Quality score (0–100) needed for automatic acceptance |
+| `min_goodness_of_fit` | 90.0 | Quality score (0–100) needed for automatic acceptance. Auto Fit tries to reach at least 95 whatever this is set to |
 | `numbering_direction` | `clockwise` | Direction of hole numbers in the image |
 
 `ring_radius + hole_radius` may not exceed 1.08.
