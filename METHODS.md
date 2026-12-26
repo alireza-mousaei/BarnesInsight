@@ -160,7 +160,10 @@ then filled, and visits shorter than **[0.4]** s were removed. When several
 holes remained active on one frame, the hole with the smallest body angle was
 kept, then the one with the shortest anterior distance; exact ties left the
 frame unassigned. Visits shortened below the minimum duration by this step were
-removed. The remaining runs of frames were the visits, ordered by onset.
+removed. Two visits to the same hole were rejoined when no hole was assigned
+between them and that hole had been active on every frame in between before the
+overlaps were resolved. The remaining runs of frames were the visits, ordered by
+onset.
 
 ### Behavioral measures
 

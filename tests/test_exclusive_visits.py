@@ -107,6 +107,53 @@ class ExclusiveVisitTests(unittest.TestCase):
         self.assertEqual(timeline.Reference_error.tolist(), [0, 0, 1, 1, 1, 1])
         self.assertEqual(metrics['Reference_error'], 1)
 
+    def visits(self, winners, flags=None, **kwargs):
+        """Score frames where hole ``winners[i]`` has the smaller angle; ``None`` is an exact tie."""
+        angles = [[20 if w is None else 10 if w == hole else 20 for hole in range(3)] for w in winners]
+        flags = np.ones((len(winners), 3), dtype=int) if flags is None else flags
+        cleaned, metrics, _ = self.calculate(
+            candidates(angles, [[5, 5, 5]] * len(winners), flags), min_visit_seconds=0.3, **kwargs)
+        table = cleaned.pivot(index='Frame', columns='Cluster', values='Is_mouse_interacting')
+        assigned = [next((hole for hole in table if row[hole]), None) for _, row in table.iterrows()]
+        return assigned, [metrics[name] for name in ERRORS], metrics
+
+    def test_a_dropped_overlap_win_does_not_split_a_visit(self):
+        # Hole 1 wins 0.2 s inside a visit to hole 0, which is too short to be a visit.
+        assigned, errors, metrics = self.visits([0] * 4 + [1] * 2 + [0] * 5)
+        self.assertEqual(assigned, [0] * 11)
+        self.assertEqual(errors, [1, 0, 0])
+        self.assertAlmostEqual(metrics['Time_interacting_with_non_escape_holes'], 1.1)
+        # So do several short wins in a row, by different neighbors.
+        assigned, errors, _ = self.visits([0] * 3 + [1] * 2 + [2] * 2 + [0] * 3)
+        self.assertEqual((assigned, errors), ([0] * 10, [1, 0, 0]))
+
+    def test_a_visit_to_another_hole_still_separates_two_visits(self):
+        assigned, errors, _ = self.visits([0] * 4 + [1] * 3 + [0] * 4)
+        self.assertEqual(assigned, [0] * 4 + [1] * 3 + [0] * 4)
+        self.assertEqual(errors, [2, 1, 0])
+
+    def test_visits_stay_apart_when_the_hole_was_not_active_in_between(self):
+        winners = [0] * 4 + [1] * 2 + [0] * 4
+        flags = np.ones((10, 3), dtype=int)
+        flags[5, 0] = 0  # The mouse left hole 0 on one frame.
+        assigned, errors, _ = self.visits(winners, flags)
+        self.assertEqual(assigned, [0] * 4 + [None] * 2 + [0] * 4)
+        self.assertEqual(errors, [1, 0, 1])
+
+    def test_rejoining_never_extends_a_visit_at_its_ends(self):
+        assigned, errors, _ = self.visits([1] * 2 + [0] * 4 + [1] * 2)
+        self.assertEqual((assigned, errors), ([None] * 2 + [0] * 4 + [None] * 2, [1, 0, 0]))
+
+    def test_ties_inside_a_visit_are_rejoined_and_only_unassigned_ties_are_noted(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            assigned, errors, metrics = self.visits([0] * 3 + [None] * 2 + [0] * 3)
+        self.assertEqual((assigned, errors), ([0] * 8, [1, 0, 0]))
+        self.assertEqual((caught, metrics['Notes']), ([], 'n/a'))
+        with self.assertWarnsRegex(AnalysisQualityWarning, '1 scoring frame.*starting at frame 7'):
+            assigned, _, _ = self.visits([0] * 3 + [None] + [0] * 3 + [None])
+        self.assertEqual(assigned, [0] * 7 + [None])
+
     def test_gap_filling_cannot_swallow_a_visit_to_another_hole(self):
         flags = [[1, 0], [1, 0], [0, 1], [0, 1], [0, 1], [1, 0], [1, 0]]
         data = candidates([[10, 20]] * 2 + [[20, 10]] * 3 + [[10, 20]] * 2,

@@ -152,8 +152,12 @@ mean is ≥ 0.5), gaps are filled and short visits removed. If several holes are
 still active on one frame, the one with the smaller body angle wins, then the
 one with the shorter anterior distance; exact ties leave the frame unassigned
 and are reported in `Notes`. Visits shortened below `min_visit_seconds` by this
-step are removed without filling gaps again. The same final visits drive the
-errors, the `_merged.csv` flags, the event timeline and the review videos.
+step are removed without filling gaps again. If this leaves frames with no
+hole in the middle of a visit, the visit is rejoined when its hole was still
+active on all of those frames, so a neighbor that briefly wins an overlap does
+not turn one visit into two. A visit to another hole in between keeps them
+apart. The same final visits drive the errors, the `_merged.csv` flags, the
+event timeline and the review videos.
 
 ### Distances
 
