@@ -1,6 +1,6 @@
 # Installation and platform checks
 
-Use Python **3.11 or 3.12**. The same pinned `requirements.txt` works on Windows
+Use Python **3.12**. The same pinned `requirements.txt` works on Windows
 x64, Ubuntu x64, and macOS 14 or newer on Apple silicon or Intel; pip selects the platform's
 wheel. Other Python versions and architectures are not covered by this setup.
 Run commands from the downloaded repository folder.
@@ -10,7 +10,7 @@ Run commands from the downloaded repository folder.
 This installs Python and the FFmpeg command-line tools in one environment:
 
 ```sh
-conda create -n barnesinsight -c conda-forge python=3.11 ffmpeg
+conda create -n barnesinsight -c conda-forge python=3.12 ffmpeg
 conda activate barnesinsight
 python -m pip install --only-binary=:all: -r requirements.txt
 jupyter lab
@@ -21,7 +21,7 @@ this environment reads existing tracking CSV/H5 files without installing DLC.
 
 ## Without Conda
 
-Install Python 3.11 or 3.12 and FFmpeg first. FFmpeg's `ffmpeg` and `ffprobe`
+Install Python 3.12 and FFmpeg first. FFmpeg's `ffmpeg` and `ffprobe`
 must both be on `PATH`; PyAV's bundled libraries do not supply these commands.
 
 | System | FFmpeg installation |
@@ -36,19 +36,18 @@ method, ensure both commands are available in the terminal used below.
 On Windows, in PowerShell:
 
 ```powershell
-py -3.11 install.py
+py -3.12 install.py
 .\.venv\Scripts\python.exe -m jupyterlab
 ```
 
 On macOS or Linux:
 
 ```sh
-python3.11 install.py
+python3.12 install.py
 .venv/bin/python -m jupyterlab
 ```
 
-Substitute 3.12 if that is your installed version. `install.py` creates `.venv`
-beside the script, installs the shared requirements using wheels, and checks
+`install.py` creates `.venv` beside the script, installs the shared requirements using wheels, and checks
 dependency consistency. It can be rerun to complete an interrupted installation.
 It refuses to reuse an ordinary directory or an environment with a different
 Python minor version. `--environment /path/to/environment` chooses another
@@ -66,11 +65,11 @@ The default environment includes H5 support, the notebook, GUIs, and PyAV
 the test requirements and run every check:
 
 ```sh
-python3.11 install.py --test
+python3.12 install.py --test
 .venv/bin/python scripts/run_checks.py
 ```
 
-On Windows use `py -3.11 install.py --test` and
+On Windows use `py -3.12 install.py --test` and
 `.\.venv\Scripts\python.exe scripts/run_checks.py` instead. In an already active
 Conda environment, install `requirements-dev.txt` with pip and run
 `python scripts/run_checks.py` directly.
@@ -89,9 +88,9 @@ repository, run `scripts/run_checks.py` on each platform instead. Its matrix is:
 
 | Runner | Architecture | Python |
 | --- | --- | --- |
-| `ubuntu-24.04` | x64 | 3.11, 3.12 |
-| `windows-2022` | x64 | 3.11, 3.12 |
-| `macos-15` | Apple silicon arm64 | 3.11, 3.12 |
+| `ubuntu-24.04` | x64 | 3.12 |
+| `windows-2022` | x64 | 3.12 |
+| `macos-15` | Apple silicon arm64 | 3.12 |
 
 GitHub's [runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 describes these labels. CI installs FFmpeg/system libraries, calls the same

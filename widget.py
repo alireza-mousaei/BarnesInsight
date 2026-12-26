@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 
 from project_config import LabelingAborted
+from video_orientation import open_upright_capture
 
 
 def display_random_frame(video_path, config=None):
@@ -19,7 +20,7 @@ def display_random_frame(video_path, config=None):
     clock is intentionally unused. Missing counts or failed seeks fall back to
     an available image without scanning the recording.
     """
-    cap = cv2.VideoCapture(str(video_path))
+    cap = open_upright_capture(video_path)
     try:
         if not cap.isOpened():
             raise ValueError(f"Cannot open video: {video_path}")

@@ -58,7 +58,7 @@ QC image.
 
 A fit passes the automatic checks when all of these hold:
 
-1. **Quality score** of at least `min_goodness_of_fit` (default 95). The score,
+1. **Quality score** of at least `min_goodness_of_fit` (default 90). The score,
    from 0 to 100, is `100 × (0.55·s + 0.30·c + 0.15·(1 − min(1, e)))`: `s` is
    the share of holes with image support, `c` the share of the rim outline on
    an image edge, and `e` the median offset of the fitted holes from detected
@@ -121,9 +121,15 @@ once, in the camera and overhead views.
    `<video>_maze.json` and, in a project, replace each video's QC image.
    You can keep reviewing while they save. New edits stay **Unsaved**.
    Wait for saving to finish before closing or opening another session.
-10. For each fit that failed the automatic checks, choose **Approve for
-    Analysis** to allow its use, or **Save Without Approval** to come back
-    to it later (`run_project` refuses it until approved). **Cancel** skips
+   If you close the window or open other videos with unsaved edits, it asks
+   whether to **Save** or **Discard** them. After saving, it closes only if
+   every edit was saved.
+10. When a fit has a low score or failed another automatic check, the window
+    tells you before saving it. The score is not error-free, so if the outline
+    and every hole match the video, choose **Approve for Analysis**: the fit is
+    then used as it is. Choose **Save Without Approval** to come back
+    to it later (`run_project` refuses it until approved). The status at the
+    top right turns blue once you have approved a fit. **Cancel** skips
     the named video. Failed JSON writes leave edits unsaved. Any later edit
     clears approval. Automatic detection keeps these files unless you pass
     `replace_reviewed_maze=True`.
@@ -160,8 +166,10 @@ listed in the [usage reference](usage_reference.md#maze-registration)).
   framing, such as a maze much smaller than the image.
 - **`refine_local`** (default `true` in new projects) enables the hole ellipse
   fit and outlier check after the main fit.
-- **`min_goodness_of_fit`** (95): lowering it accepts more fits automatically
-  but does not override the hole-offset and matched-hole checks.
+- **`min_goodness_of_fit`** (90): lowering it accepts more fits automatically
+  but does not override the hole-offset and matched-hole checks. It does not
+  shorten the search: Auto Fit tries to reach at least 95 whatever it is set
+  to, or this value if it is higher.
 - **`optimize_template_radii`**: fits ring and hole radii freely. Usually not
   needed; prefer `estimate_ring_radius`.
 - **`use_background`**, **`background_method`**, **`background_samples`**:
@@ -192,10 +200,10 @@ on the longer side.
   them on a circle is found, they are numbered in order around it (counting
   missing holes across wider gaps), and the homography is fitted to them with
   RANSAC. This rescues fits where the rim was found on the wrong edge, such as
-  the bottom of the platform's visible side. If the score is below
-  `min_goodness_of_fit`, the search widens step by step (refreshed candidates,
-  escapes from local minima, more rim proposals, a second sensitivity) and
-  stops once the threshold is reached.
+  the bottom of the platform's visible side. If the score is below 95 (or
+  `min_goodness_of_fit`, if that is higher), the search widens step by step
+  (refreshed candidates, escapes from local minima, more rim proposals, a
+  second sensitivity) and stops once that score is reached.
 - **Stage E, hole-ring refit.** The homography is refitted to the detected
   hole centres alone (three rounds of nearest-hole matching, RANSAC and least
   squares on the inliers; at least 60% of the holes must agree). The rim is
@@ -266,7 +274,7 @@ holds:
 | Key | Contents |
 | --- | --- |
 | `toolkit_version`, `created_utc`, `coordinate_conventions` | Provenance; image coordinates are pixel centres with the origin at the top left, x right and y down |
-| `video` | Path, width, height and reported frame count and fps |
+| `video` | Path, width, height, orientation (`upright`, with any rotation metadata applied) and reported frame count and fps |
 | `registration_source` | How the fit was made (background or frame, frames sampled) and review state: `user_reviewed`, `manually_adjusted`, `user_approved`, `approved_utc`, `approved_status`, `approved_heuristic_score`, `replaced_json_backup` |
 | `template` | `num_holes`, `ring_radius`, `hole_radius`, `phase_radians` |
 | `numbering` | `reference_slot`, `direction` and the formula from slot to hole number |

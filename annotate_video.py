@@ -16,6 +16,7 @@ from tqdm import tqdm
 from video_timing import load_video_timing
 from output_files import atomic_output, same_file
 from video_encoding import H264Writer, decoded_frames, open_video_frames
+from video_orientation import clockwise_rotation
 
 # Defaults for H.264 review copies.
 ANNOTATION_CRF = 18
@@ -300,7 +301,7 @@ def _annotate_video(
                 live_counts = np.zeros(3, dtype=np.int64)
                 current_frame = 0
                 with tqdm(total=total_frames, unit="frames", desc="Processing") as pbar:
-                    for frame, seconds in decoded_frames(container, stream):
+                    for frame, seconds in decoded_frames(container, stream, clockwise_rotation(video_path)):
                         if current_frame >= total_frames or frame.shape[:2] != (height, width):
                             raise ValueError("Decoded video does not match its expected frame count or dimensions")
                         draw_geometry(frame, current_frame)

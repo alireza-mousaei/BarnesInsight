@@ -2,7 +2,7 @@
 
 This document gives methods text and a parameter table that can be adapted for
 a manuscript. It describes the project workflow (`workflow.run_project`) of
-BarnesInsight 1.0.0 with the settings in
+BarnesInsight 1.0.1 with the settings in
 [`default_project_config.yaml`](default_project_config.yaml).
 
 Replace the **[bracketed]** fields with your study's details and check every
@@ -31,7 +31,8 @@ video player, defined as **[e.g. release of the mouse onto the maze]** and
 **[e.g. entry into the escape box]**. Frame ranges included both endpoints, and
 analysis stopped at the last frame within **[180]** s of the start. When
 marking the end, the observer recorded whether the mouse had entered the escape
-box. The time of
+box; the software proposed entry for trials marked shorter than 90% of this
+limit, and the observer confirmed or corrected it. The time of
 each frame was its presentation timestamp in the video file, relative to the
 first frame **[or: frame number divided by X frames/s]**. All durations below
 (smoothing windows, minimum visit duration, gap limits, latencies and speeds)
@@ -64,9 +65,9 @@ regularizers. Each fit was also restarted from the detected holes alone: the
 tilt that places the candidates on a circle was estimated, the holes were
 numbered in order around that circle, and a homography was fitted to them with
 RANSAC; the better-scoring result was kept. If the quality score (below) was
-under the acceptance threshold, the search was widened (refreshed candidates,
-escapes from local minima, further rim proposals and a second detection
-sensitivity) until the threshold was reached or the options were exhausted.
+under 95, the search was widened (refreshed candidates, escapes from local
+minima, further rim proposals and a second detection sensitivity) until 95 was
+reached or the options were exhausted.
 (E) Finally, the homography was refitted to the detected hole centres alone
 (RANSAC, then least squares on the inliers; at least 60% of the holes had to
 agree). The rim was then located around this fit on the full-resolution image
@@ -94,7 +95,7 @@ the projected rim within 3% of the rim's minor semi-axis (clipped to 3–8 px) o
 an image edge, and `e` is the median offset of matched hole centres in hole
 radii. Holes were matched to candidates one to one
 within 2.2 hole radii. A fit was accepted automatically when it scored at least
-**[95]**, its median hole offset was at most 0.20 hole radii, and at least 60%
+**[90]**, its median hole offset was at most 0.20 hole radii, and at least 60%
 of the model's holes matched a detected hole. Every other fit was inspected in
 the registration window and corrected or explicitly approved before analysis;
 unapproved fits were not analysed. **[Report how many fits were accepted
@@ -159,7 +160,10 @@ then filled, and visits shorter than **[0.4]** s were removed. When several
 holes remained active on one frame, the hole with the smallest body angle was
 kept, then the one with the shortest anterior distance; exact ties left the
 frame unassigned. Visits shortened below the minimum duration by this step were
-removed. The remaining runs of frames were the visits, ordered by onset.
+removed. Two visits to the same hole were rejoined when no hole was assigned
+between them and that hole had been active on every frame in between before the
+overlaps were resolved. The remaining runs of frames were the visits, ordered by
+onset.
 
 ### Behavioral measures
 
@@ -217,7 +221,7 @@ used.
 | Registration | `estimate_ring_radius` | true | read the ring radius from each video (stage E) |
 | Registration | `use_background`, `background_method`, `background_samples` | true, median, 25 | background image for fitting |
 | Registration | `sensitivity` | 1.0 | edge and hole detection sensitivity (0.25–3) |
-| Registration | `min_goodness_of_fit` | 95 | quality score needed for automatic acceptance |
+| Registration | `min_goodness_of_fit` | 90 | quality score needed for automatic acceptance |
 | Registration | Maximum median hole offset | 0.20 | hole radii, for automatic acceptance |
 | Registration | Minimum matched holes | 60% | of model holes, for automatic acceptance |
 | Registration | Ring-radius estimate limits | 25%, 1.2%, 0.08 | minimum rays with rim found; maximum rim spread; maximum change |
@@ -263,6 +267,8 @@ used.
   `Maze_manually_adjusted` in `all_indices.csv`).
 - **Warnings.** The analysis notes, but does not exclude, trials in which both
   centroids are missing for more than 2 s within the central 90% of the trial,
+  frames without a centroid pair within the central 95%, trials without a marked
+  start or end,
   frames with ambiguous hole assignment, and escape-hole clicks farther than
   `max(2 × hole radius, ½ × closest hole spacing)` from the nearest hole.
 - **Precision.** Calculations use 64-bit floating point. Exported tables are

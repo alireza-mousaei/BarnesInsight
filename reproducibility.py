@@ -160,7 +160,7 @@ class ProjectRunReport:
                      'configuration_files': {name: input_details(root / name, include_text=True)
                                              for name in ('project_config.yaml', 'video_config.csv')},
                      'videos': [{'position': index, 'video': row['video'],
-                                 'status': 'pending' if kind == 'analysis' else 'not_run'}
+                                 'status': 'not_run' if kind == 'configuration_snapshot' else 'pending'}
                                 for index, row in enumerate(rows)]}
         with self.log_path.open('x', encoding='utf-8') as stream:
             stream.write('Barnes maze reproducibility report\n'

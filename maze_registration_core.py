@@ -37,12 +37,20 @@ from project_config import (
     positive_float,
     validate_template_radii,
 )
+from video_orientation import clockwise_rotation, open_upright_capture
 
 
 REGISTRATION_SCHEMA = "barnesinsight-maze-registration"
 REGISTRATION_VERSION = 1
 MAZE_JSON_SUFFIX = "_maze.json"
 BETA_MAX = 0.90
+# Fits scoring below this (0-100) go to human review unless the project sets its own value.
+DEFAULT_MIN_GOODNESS_OF_FIT = 90.0
+# Auto Fit keeps searching for a better fit until it reaches this score. Most good
+# fits score about 98; the lower threshold above only decides which fits need review.
+AUTO_FIT_TARGET_SCORE = 95.0
+# Marks a quality report made without looking at the video, so its score says nothing.
+UNSCORED_NOTE = "Geometry validated without image evidence evaluation."
 # Fits whose median hole-centre offset from the detected holes exceeds this many
 # hole radii need review whatever their score. On 236 real frames correct fits
 # stayed at or below 0.15 and fits with holes visibly beside the real ones were
@@ -131,7 +139,7 @@ class RegistrationOptions:
     estimate_ring_radius: bool = True
     refine_local: bool = False
     local_max_offset_ratio: float = 0.65
-    min_goodness_of_fit: float = 95.0
+    min_goodness_of_fit: float = DEFAULT_MIN_GOODNESS_OF_FIT
 
     def __post_init__(self) -> None:
         self.validate()
@@ -767,12 +775,10 @@ def estimate_background_image(
         raise ValueError("method must be 'median' or 'mean'")
     reducer = _pixelwise_mean_uint8 if bg_method == "mean" else _pixelwise_median_uint8
 
-    cap = cv2.VideoCapture(str(video_path))
+    cap = open_upright_capture(video_path)
     try:
         if not cap.isOpened():
             raise ValueError(f"Cannot open video: {video_path}")
-        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
 
         reported = cap.get(cv2.CAP_PROP_FRAME_COUNT)
         total_reported = int(reported) if math.isfinite(reported) and reported > 1 else 0
@@ -2665,7 +2671,7 @@ def evaluate_registration_quality(
     initial_ellipse: tuple[float, float, float, float, float] | None = None,
     fields: RegistrationFields | None = None,
     sensitivity: float = 1.0,
-    min_goodness_of_fit: float = 95.0,
+    min_goodness_of_fit: float = DEFAULT_MIN_GOODNESS_OF_FIT,
 ) -> tuple[RegistrationQualityReport, list[tuple[int, int]]]:
     """Compute measured boundary/hole errors separately from heuristic confidence & acceptance."""
     valid, valid_err = validate_disk_homography(homography_norm_to_image)
@@ -2773,7 +2779,7 @@ def evaluate_registration_quality(
             heuristic_score=50.0,
             status="acceptable_needs_review",
             accepted=True,
-            notes=[*notes, "Geometry validated without image evidence evaluation."],
+            notes=[*notes, UNSCORED_NOTE],
         )
         return report, slot_pairs
 
@@ -3478,17 +3484,18 @@ def auto_register_maze(
 ) -> MazeRegistrationResult:
     """Automatically fit normalized maze template onto a camera frame via Stages A-E (E runs before the optional D).
 
-    If the initial fast pass scores below ``options.min_goodness_of_fit`` (default 95.0),
-    automatically escalates through targeted local-minimum escapes, broader outer-boundary
-    and hole-ring proposals, and an alternate sensitivity probe — stopping as soon as the
-    configured goodness-of-fit threshold is met.
+    If the initial fast pass scores below 95 (``AUTO_FIT_TARGET_SCORE``), automatically
+    escalates through targeted local-minimum escapes, broader outer-boundary and hole-ring
+    proposals, and an alternate sensitivity probe — stopping as soon as that score is met.
+    The best fit found is then accepted if it scores at least ``options.min_goodness_of_fit``
+    (default 90.0) and passes the other checks. A threshold above 95 is also the target.
     """
     progress_cb = progress or _noop_progress
     cfg = config or MazeTemplateConfig()
     cfg.validate()
     opts = options or RegistrationOptions()
     opts.validate()
-    target_gof = float(opts.min_goodness_of_fit)
+    target_gof = max(AUTO_FIT_TARGET_SCORE, float(opts.min_goodness_of_fit))
 
     gray_full = _to_gray_uint8(image)
     h_img, w_img = gray_full.shape[:2]
@@ -4210,6 +4217,8 @@ def registration_to_dict(result: MazeRegistrationResult) -> dict[str, Any]:
             "path": result.registration_source.get("video_path"),
             "width": int(result.image_size[0]),
             "height": int(result.image_size[1]),
+            # Coordinates belong to the frame after applying any rotation metadata.
+            "orientation": "upright",
             "frame_count_reported": result.registration_source.get("frame_count"),
             "fps_reported": result.registration_source.get("fps"),
         },
@@ -4329,6 +4338,24 @@ def save_registration_json(
     return dest
 
 
+def require_upright_registration(path: str | Path, video_path: str | Path) -> None:
+    """Refuse a maze file fitted on the stored frame of a video with rotation metadata.
+
+    Files from before 1.0.1 did that, so they do not match the upright frame
+    that DeepLabCut tracked. Other videos are unaffected.
+    """
+    if not clockwise_rotation(video_path):
+        return
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if (data.get("video") or {}).get("orientation") != "upright":
+        raise ValueError(
+            f"{Path(path).name} was fitted before BarnesInsight 1.0.1 applied the video's rotation "
+            "metadata, so it does not match the tracking. Fit this maze again in "
+            "workflow.detect_mazes_gui(PROJECT_DIR), or with "
+            "workflow.detect_mazes(PROJECT_DIR, on_existing='resume')"
+        )
+
+
 def load_registration_json(path: str | Path) -> MazeRegistrationResult:
     """Load and validate a saved BarnesInsight maze-registration JSON file."""
     src = Path(path)
@@ -4379,7 +4406,7 @@ def load_registration_json(path: str | Path) -> MazeRegistrationResult:
     q_raw = data["quality"]
     qm = q_raw["measured_metrics"]
     qh = q_raw["heuristic_assessment"]
-    min_gof_raw = alg.get("min_goodness_of_fit", qh.get("min_goodness_of_fit", 95.0))
+    min_gof_raw = alg.get("min_goodness_of_fit", qh.get("min_goodness_of_fit"))
     opts = RegistrationOptions(
         initial_diameter_px=alg.get("initial_diameter_px"),
         initial_orientation_deg=alg.get("initial_orientation_deg"),
@@ -4392,7 +4419,7 @@ def load_registration_json(path: str | Path) -> MazeRegistrationResult:
         estimate_ring_radius=bool(alg.get("estimate_ring_radius", False)),
         refine_local=bool(alg.get("refine_local", False)),
         local_max_offset_ratio=float(alg.get("local_max_offset_ratio", 0.65)),
-        min_goodness_of_fit=float(min_gof_raw) if min_gof_raw is not None else 95.0,
+        min_goodness_of_fit=float(min_gof_raw) if min_gof_raw is not None else DEFAULT_MIN_GOODNESS_OF_FIT,
     )
 
     quality = RegistrationQualityReport(
@@ -4458,6 +4485,11 @@ def _registration_source(source: MazeRegistrationResult | dict[str, Any] | None)
     if isinstance(source, MazeRegistrationResult):
         source = source.registration_source
     return source if isinstance(source, dict) else {}
+
+
+def is_scored(quality: RegistrationQualityReport | None) -> bool:
+    """False for geometry that was never compared with the video, whatever its status says."""
+    return quality is not None and UNSCORED_NOTE not in quality.notes
 
 
 def is_user_approved(source: MazeRegistrationResult | dict[str, Any] | None) -> bool:
@@ -4595,7 +4627,7 @@ def registration_settings_from_project_config(
 
     init_diam_raw = reg.get("initial_diameter_px")
     init_orient_raw = reg.get("initial_orientation_deg")
-    min_gof_raw = reg.get("min_goodness_of_fit", 95.0)
+    min_gof_raw = reg.get("min_goodness_of_fit")
     opts = RegistrationOptions(
         initial_diameter_px=float(init_diam_raw) if init_diam_raw is not None else None,
         initial_orientation_deg=float(init_orient_raw) if init_orient_raw is not None else None,
@@ -4603,7 +4635,7 @@ def registration_settings_from_project_config(
         optimize_template_radii=bool(reg.get("optimize_template_radii", False)),
         estimate_ring_radius=bool(reg.get("estimate_ring_radius", True)),
         refine_local=bool(reg.get("refine_local", False)),
-        min_goodness_of_fit=95.0 if min_gof_raw is None else min_gof_raw,
+        min_goodness_of_fit=DEFAULT_MIN_GOODNESS_OF_FIT if min_gof_raw is None else min_gof_raw,
     )
     opts.validate()
 

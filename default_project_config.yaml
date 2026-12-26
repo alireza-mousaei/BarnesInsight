@@ -58,7 +58,7 @@ maze_registration:
   optimize_template_radii: false      # Refine ring_radius and hole_radius during global fit.
   estimate_ring_radius: true          # Read ring_radius from each video (holes refit, then rim); false keeps ring_radius fixed.
   refine_local: true                 # Fit local 5-DOF ellipses to each hole after global fit (compensates for lens distortion).
-  min_goodness_of_fit: 95.0           # Minimum goodness-of-fit score (0-100) to accept Auto Fit and stop iterative refinement.
+  min_goodness_of_fit: 90.0           # Fits scoring below this (0-100) need review. Auto Fit always tries to reach at least 95.
   numbering_direction: clockwise      # Hole numbering direction: clockwise or counterclockwise.
 
 # Empty lists use the built-in anterior/posterior bodypart groups.

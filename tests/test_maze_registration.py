@@ -32,6 +32,17 @@ import maze_registration_core as core
 from tests.helpers import make_video, wait_for_gui
 
 
+def press(box: QMessageBox, label: str) -> None:
+    """Click a message box button by its text."""
+    next(b for b in box.buttons() if b.text().replace("&", "") == label).click()
+
+
+def mark_as_passing(win: gui.MazeRegistrationWindow, accepted: bool = True) -> None:
+    """Make the active maze look scored, so tests of saving need no real maze in the video."""
+    win.result.quality.accepted = accepted
+    win.result.quality.notes = []
+
+
 def _make_homography(
     img_size: tuple[int, int] = (720, 540),
     center_xy: tuple[float, float] = (360.0, 270.0),
@@ -339,9 +350,15 @@ class MazeRegistrationCoreTests(unittest.TestCase):
             distractors=distractors,
             occlude_rim_wedge_deg=(190.0, 280.0),
         )
-        # Under the strict default min_goodness_of_fit=95.0, 25% missing holes + 25% rim occlusion
+        # Under the default min_goodness_of_fit=90.0, 25% missing holes + 25% rim occlusion
         # still aligns accurately to ground truth while flagging below_threshold_needs_review.
-        res = core.auto_register_maze(img, cfg, core.RegistrationOptions(sensitivity=1.1))
+        messages = []
+        res = core.auto_register_maze(
+            img, cfg, core.RegistrationOptions(sensitivity=1.1), progress=lambda _pct, text: messages.append(text),
+        )
+        # The search aims for 95 although a score of 90 is enough to be accepted.
+        self.assertTrue(any("< 95.0;" in text for text in messages), messages)
+        self.assertEqual(res.options.min_goodness_of_fit, 90.0)
         self.assertIsNotNone(res.quality)
         self.assertFalse(res.quality.accepted)
         self.assertEqual(res.quality.status, "below_threshold_needs_review")
@@ -1159,6 +1176,22 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                         cls._app.setFont(font)
                     break
 
+    def setUp(self) -> None:
+        # A real prompt would wait for a person. Tests that do not expect one
+        # discard their edits on closing, and any other prompt fails them.
+        unexpected = []
+
+        def answer(box):
+            if box.windowTitle() == "Unsaved Edits":
+                press(box, "Discard")
+            else:
+                unexpected.append(box.text())
+
+        patcher = mock.patch.object(QMessageBox, "exec", new=answer)
+        patcher.start()
+        self.addCleanup(lambda: self.assertEqual(unexpected, []))
+        self.addCleanup(patcher.stop)
+
     def test_empty_startup_hides_handles(self) -> None:
         win = gui.MazeRegistrationWindow()
         try:
@@ -1368,6 +1401,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
 
             try:
                 win._mark_dirty()
+                mark_as_passing(win)
                 original = win.result.homography_norm_to_image.copy()
                 with mock.patch.object(core, "save_registration_json", side_effect=slow_write), \
                      mock.patch.object(workflow, "save_maze_qc", side_effect=qc), \
@@ -1414,13 +1448,16 @@ class MazeRegistrationGuiTests(unittest.TestCase):
             try:
                 self.assertFalse(win.btn_save_all_detections.isEnabled())
                 win._mark_dirty()
+                mark_as_passing(win)
                 win.go_to_video(1)
+                mark_as_passing(win)
                 existing = win.save_to_detections()
                 before = existing.read_bytes()
                 win.go_to_video(2)  # visited but unfitted
                 win.go_to_video(3)  # video 4 remains unvisited
                 win.adjust_geometry(translation_xy=(2, 1))
-                win.result.quality.accepted = True
+                win._flush_pending_quality()
+                mark_as_passing(win)
                 win.step_frame(1)
                 active = win.result
                 self.assertEqual(win.lbl_session_saves.text(), "2 unsaved")
@@ -1469,7 +1506,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 for i in range(4):
                     win.go_to_video(i)
                     win._mark_dirty()
-                    win.result.quality.accepted = i in (1, 3)
+                    mark_as_passing(win, i in (1, 3))
                 decisions = iter(["Cancel", "Save Without Approval"])
                 prompts = []
 
@@ -1513,6 +1550,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 for i in range(len(videos)):
                     win.go_to_video(i)
                     win._mark_dirty()
+                    mark_as_passing(win)
                 with mock.patch.object(workflow, "save_maze_qc", return_value=None), \
                      mock.patch.object(QMessageBox, "warning") as warning:
                     win.save_all_detections()
@@ -1571,6 +1609,218 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 self.assertEqual((project / "trial_b_maze.json").read_bytes(), legacy.read_bytes())
             finally:
                 win.close()
+
+    def test_saving_a_maze_that_was_never_fitted_asks_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            video = root / "trial.avi"
+            make_video(video, frames=3)
+            win = gui.MazeRegistrationWindow(video_path=video)
+            dest = core.maze_json_path(video)
+            prompts = []
+
+            def answer(label):
+                def decide(box):
+                    prompts.append(box.text())
+                    press(box, label)
+                return mock.patch.object(QMessageBox, "exec", new=decide)
+
+            try:
+                self.assertFalse(core.is_scored(win.result.quality))
+                self.assertEqual(win.lbl_status_badge.text(), "Unfitted")
+                with answer("Cancel"):
+                    win.btn_save_detections.click()
+                self.assertFalse(dest.exists())
+                self.assertIn("Low fit score: ", prompts[0])
+                self.assertIn("The threshold is 90.", prompts[0])
+                self.assertIn("The maze has not been fitted.", prompts[0])
+                self.assertIn("not error-free", prompts[0])
+                with answer("Save Without Approval"):
+                    self.assertEqual(win.save_to_detections(), dest)
+                self.assertFalse(core.is_user_approved(core.load_registration_json(dest)))
+                with answer("Approve for Analysis"):
+                    win.save_to_detections()
+                saved = core.load_registration_json(dest)
+                self.assertEqual(len(prompts), 3)
+                self.assertFalse(saved.quality.accepted)
+                self.assertTrue(core.is_user_approved(saved))
+                # An approved fit is used as it is, whatever its score.
+                core.check_registration_approved(saved)
+            finally:
+                win.close()
+
+    def test_approval_prompt_names_the_failed_check(self) -> None:
+        win = gui.MazeRegistrationWindow()
+        try:
+            cfg = core.MazeTemplateConfig(num_holes=20)
+            result = core.build_registration_from_homography(
+                _make_homography(), cfg, image_size=(720, 540), registration_source={"method": "auto"},
+            )
+            quality = result.quality
+            prompts = []
+
+            def decide(box):
+                prompts.append(box.text().split("\n")[0])
+                press(box, "Cancel")
+
+            with mock.patch.object(QMessageBox, "exec", new=decide):
+                self.assertTrue(quality.accepted)
+                self.assertIsNone(win._approval_decision(result))  # geometry alone is not a fit
+                quality.notes, quality.accepted = [], False
+                quality.status, quality.heuristic_score = "below_threshold_needs_review", 83.2
+                win._approval_decision(result)
+                quality.heuristic_score, quality.hole_center_normalized_error = 97.0, 0.4
+                win._approval_decision(result)
+                quality.hole_center_normalized_error = 0.1
+                win._approval_decision(result)
+                quality.accepted, quality.heuristic_score = True, 90.0
+                self.assertTrue(win._approval_decision(result))
+            self.assertEqual(prompts, [
+                "This maze was not compared with the video, so it has no fit score.",
+                "Low fit score: 83.2 out of 100. The threshold is 90.",
+                "Fit score 97.0 out of 100, but a check failed: Holes Offset.",
+                "Fit score 97.0 out of 100, but a check failed: Holes Unmatched.",
+            ])
+        finally:
+            win.close()
+
+    def test_closing_asks_to_save_or_discard_unsaved_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            videos = [root / f"trial_{i}.avi" for i in range(3)]
+            for video in videos:
+                make_video(video, frames=2)
+            prompts = []
+
+            def answer(label):
+                def decide(box):
+                    self.assertEqual(box.windowTitle(), "Unsaved Edits")
+                    prompts.append(box.informativeText())
+                    press(box, label)
+                return mock.patch.object(QMessageBox, "exec", new=decide)
+
+            def edited_window():
+                win = gui.MazeRegistrationWindow(video_paths=videos)
+                closed = []
+                win.closed.connect(lambda: closed.append(True))
+                for i in (0, 2):
+                    win.go_to_video(i)
+                    win.adjust_geometry(translation_xy=(4, 0))
+                    win._flush_pending_quality()
+                    mark_as_passing(win)
+                return win, closed
+
+            files = [core.maze_json_path(v) for v in videos]
+            win, closed = edited_window()
+            with answer("Cancel"):
+                self.assertFalse(win.close())
+            self.assertIn("trial_0.avi\ntrial_2.avi", prompts[0])
+            self.assertIsNotNone(win.cap)
+            self.assertEqual(win.lbl_session_saves.text(), "2 unsaved")
+            with answer("Discard"):
+                self.assertTrue(win.close())
+            self.assertEqual((closed, [f.exists() for f in files]), ([True], [False] * 3))
+
+            win, closed = edited_window()
+            with answer("Save"):
+                self.assertFalse(win.close())  # Closes by itself once saved.
+                wait_for_gui(lambda: closed)
+            self.assertEqual([f.exists() for f in files], [True, False, True])
+            self.assertEqual(sorted(win.saved_detection_paths), [str(files[0]), str(files[2])])
+            self.assertEqual(len(prompts), 3)
+
+            # Nothing to save: no prompt.
+            win = gui.MazeRegistrationWindow(video_paths=videos)
+            with answer("Cancel"):
+                self.assertTrue(win.close())
+            self.assertEqual(len(prompts), 3)
+
+    def test_closing_keeps_the_window_open_when_an_edit_was_not_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            videos = [root / "a.avi", root / "b.avi"]
+            for video in videos:
+                make_video(video, frames=2)
+            win = gui.MazeRegistrationWindow(video_paths=videos)
+            closed = []
+            win.closed.connect(lambda: closed.append(True))
+            try:
+                for i, passes in enumerate((True, False)):
+                    win.go_to_video(i)
+                    win._mark_dirty()
+                    mark_as_passing(win, passes)
+
+                def decide(box):  # Save, then skip the fit with a low score.
+                    press(box, "Save" if box.windowTitle() == "Unsaved Edits" else "Cancel")
+
+                with mock.patch.object(QMessageBox, "exec", new=decide):
+                    self.assertFalse(win.close())
+                    wait_for_gui(lambda: win._save_worker is None)
+                    self.assertFalse(closed)
+                    self.assertEqual(win.lbl_session_saves.text(), "1 unsaved")
+                    self.assertFalse(win.close())  # Only the skipped fit is left.
+                    self.assertIsNone(win._after_save)
+                    self.assertFalse(closed)
+                with mock.patch.object(core, "save_registration_json", side_effect=OSError("disk full")), \
+                     mock.patch.object(QMessageBox, "warning") as warning, \
+                     mock.patch.object(QMessageBox, "exec", new=lambda box: press(
+                         box, "Save" if box.windowTitle() == "Unsaved Edits" else "Approve for Analysis")):
+                    self.assertFalse(win.close())
+                    wait_for_gui(lambda: win._save_worker is None)
+                    self.assertIn("disk full", warning.call_args.args[-1])
+                self.assertFalse(closed)
+                self.assertTrue(win._dirty)
+            finally:
+                win.close()
+            self.assertEqual(closed, [True])
+
+    def test_opening_other_videos_asks_about_unsaved_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            first, second = root / "first.avi", root / "second.avi"
+            for video in (first, second):
+                make_video(video, frames=2)
+            win = gui.MazeRegistrationWindow(video_path=first)
+            try:
+                win._mark_dirty()
+                mark_as_passing(win)
+                with mock.patch.object(QMessageBox, "exec", new=lambda box: press(box, "Cancel")):
+                    win.open_video(second)
+                self.assertEqual(win.video_path, first)
+                self.assertTrue(win._dirty)
+                with mock.patch.object(QMessageBox, "exec", new=lambda box: press(box, "Save")):
+                    win.open_video(second)
+                    wait_for_gui(lambda: win.video_path == second)
+                self.assertTrue(core.maze_json_path(first).is_file())
+                self.assertFalse(win._dirty)
+                win._mark_dirty()
+                win.open_video(first)  # Discards.
+                self.assertEqual(win.video_path, first)
+                self.assertFalse(core.maze_json_path(second).exists())
+            finally:
+                win.close()
+
+    def test_closing_with_only_a_maze_file_open_saves_through_the_file_dialog(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "trial_maze.json"
+            result = core.build_registration_from_homography(
+                _make_homography(), core.MazeTemplateConfig(num_holes=20), image_size=(720, 540),
+            )
+            core.save_registration_json(path, result)
+            win = gui.MazeRegistrationWindow(registration_path=path)
+            win.adjust_geometry(translation_xy=(5, 0))
+            before = path.read_bytes()
+
+            def decide(box):
+                press(box, "Save" if box.windowTitle() == "Unsaved Edits" else "Approve for Analysis")
+
+            with mock.patch.object(QMessageBox, "exec", new=decide), \
+                 mock.patch.object(gui.QFileDialog, "getSaveFileName", return_value=("", "")):
+                self.assertFalse(win.close())  # No file chosen.
+            with mock.patch.object(QMessageBox, "exec", new=decide), \
+                 mock.patch.object(gui.QFileDialog, "getSaveFileName", return_value=(str(path), "")):
+                self.assertTrue(win.close())
+            self.assertNotEqual(path.read_bytes(), before)
 
     def test_video_number_waits_for_enter_or_click_away(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1755,8 +2005,8 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 self.assertEqual(win.current_frame_index, 3)
 
                 # Set expected hole count and run Auto Fit Maze off the UI thread
-                self.assertAlmostEqual(win.spin_min_gof.value(), 95.0, places=1)
-                self.assertAlmostEqual(win._current_options().min_goodness_of_fit, 95.0, places=1)
+                self.assertAlmostEqual(win.spin_min_gof.value(), 90.0, places=1)
+                self.assertAlmostEqual(win._current_options().min_goodness_of_fit, 90.0, places=1)
                 win.spin_num_holes.setValue(20)
                 win.spin_ring_radius.setValue(0.86)
                 win.spin_hole_radius.setValue(0.05)
@@ -1830,6 +2080,9 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 self.assertTrue(win.result.quality.accepted)
                 self.assertIsNotNone(win.save_registration(json_out))  # accepted: no prompt
                 self.assertTrue(json_out.exists())
+                self.assertIn("(Manual, Approved)" if win.result.registration_source.get("manually_adjusted")
+                              else "(Approved)", win.lbl_status_badge.text())
+                self.assertIn("#1967a6", win.lbl_status_badge.styleSheet())
                 saved_src = json.loads(json_out.read_text())["registration_source"]
                 self.assertTrue(saved_src["user_reviewed"])
                 self.assertTrue(saved_src["user_approved"])
@@ -1839,6 +2092,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 win.adjust_geometry(delta_angle_deg=1.0)
                 self.assertFalse(core.is_user_approved(win.result))
                 self.assertIn("(Manual)", win.lbl_status_badge.text())
+                self.assertNotIn("#1967a6", win.lbl_status_badge.styleSheet())
                 with mock.patch.object(win, "_approval_decision", return_value=None):
                     self.assertIsNone(win.save_registration(json_out, overwrite=True))
                 self.assertTrue(json.loads(json_out.read_text())["registration_source"]["user_approved"])

@@ -52,7 +52,7 @@ The [methods](METHODS.md) give every definition and default value.
 - One DLC CSV or H5 file per video, for a single animal, with rows numbered by
   the original video frame.
 - The number of holes in your maze and the body-part names your DLC model uses.
-- Python 3.11 or 3.12 and FFmpeg.
+- Python 3.12 and FFmpeg.
 
 ## Install
 
@@ -60,7 +60,7 @@ With [Anaconda or Miniconda](https://docs.conda.io/), open a terminal in the
 downloaded repository folder and run:
 
 ```sh
-conda create -n barnesinsight -c conda-forge python=3.11 ffmpeg
+conda create -n barnesinsight -c conda-forge python=3.12 ffmpeg
 conda activate barnesinsight
 python -m pip install --only-binary=:all: -r requirements.txt
 jupyter lab
@@ -103,10 +103,18 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    results in centimetres, `physical_maze_diameter`. See
    [settings to check](#settings-to-check).
 2. **Select the escape hole** by clicking it in a frame of each video.
-3. **Mark trial start and end** in a frame-accurate player. Untick **Mouse
-   entered the escape box** when a trial ended without entry; the answer is
-   saved in an optional `escaped` column of `video_config.csv` and reported as
-   `Escaped`. Projects without this column still work.
+3. **Mark trial start and end** in a frame-accurate player. **Mouse entered
+   the escape box** is ticked for you when the marked trial is shorter than 90%
+   of `max_trial_duration`; check it before clicking **Done** and correct it
+   if needed. The answer is saved in an optional `escaped` column of
+   `video_config.csv` and reported as `Escaped`. Projects without this column
+   still work.
+
+   > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+   > yourself. Otherwise the trial is saved as not escaped.
+
+   `run_project` warns about videos with neither a start nor an end marked and
+   scores them from their first frame.
 4. **Fit the maze.** `detect_mazes` processes up to two videos at a time and
    returns each fit's status and score in project order. Set `max_workers=1`
    to reduce memory use. Right after each fit it saves an image of the
@@ -115,8 +123,10 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    `acceptable_needs_review`
    are used directly. Any other fit must be opened in the review window
    (`detect_mazes_gui`), corrected with Auto Fit or the handles, and saved; a
-   fit that still scores below the threshold must be explicitly approved when
-   saving, or the analysis will refuse it. Saving in the window also updates
+   fit that still scores below the threshold (90 by default) must be explicitly
+   approved when saving, or the analysis will refuse it. The score is not
+   error-free: if the outline and every hole match the video, approve the fit
+   and it is used as it is. Saving in the window also updates
    the fit's image. Fits you save in the window are never overwritten by later
    automatic runs. Steps 2–4 can run in any order. See
    [maze registration](docs/maze_registration.md).
@@ -130,7 +140,8 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    every video with its saved maze file; it does not fit mazes itself, so a
    video without `<video>_maze.json` fails with a reminder to run step 4. A
    video that fails is recorded with its error, and the others are still
-   analyzed.
+   analyzed. A video file that cannot be found is skipped with a warning and
+   noted in the run report.
 6. **Make review videos** (`<video>_annotated.mp4`) showing the maze, the body
    centroids, scored visits and a running error count. Pass `whimsical=True`
    to `annotate_processed_videos` for [optional animations](docs/usage_reference.md#optional-animations)
@@ -156,7 +167,7 @@ All files are saved in the project folder, wherever the videos are stored.
 | `<video>_maze.json` | The fitted maze, its quality metrics and review status |
 | `<video>_annotated.mp4` | Review video (optional) |
 | `<video>_trajectory.png` | Trajectory figure (optional) |
-| `run_reports/run_*.json` and `.log` | Settings, inputs, software versions and outcome of each analysis run |
+| `run_reports/run_*.json` and `.log` | Settings, inputs, software versions and outcome of each analysis or review-video run |
 | `run_reports/maze_qc/<video>_maze_qc.png` | The current maze fit drawn on the image it was fitted on, with its status, score, review and the escape hole, saved after each fit |
 | `run_reports/maze_backups/` | Timestamped backups of replaced `<video>_maze.json` files (created only when overwriting an existing fit) |
 

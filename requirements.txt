@@ -1,5 +1,5 @@
 # Shared Windows, Linux x86_64, and macOS (Apple silicon/Intel) environment.
-# Supported Python: 3.11 and 3.12. Update pins together and run the CI matrix.
+# Supported Python: 3.12. Update pins together and run the CI matrix.
 # Reference versions supplied from the maintainer's working Windows environment.
 # Test artifacts retain the complete resolved dependency set.
 numpy==2.2.6

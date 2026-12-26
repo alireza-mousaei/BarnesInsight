@@ -1,4 +1,5 @@
 """Shared defaults and validation for notebook, GUI, and analysis entry points."""
+import difflib
 import math
 from pathlib import Path, PureWindowsPath
 
@@ -7,7 +8,7 @@ import yaml
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().with_name("default_project_config.yaml")
 # The release version lives here, independently of portable project settings.
-TOOLKIT_VERSION = "1.0.0"
+TOOLKIT_VERSION = "1.0.1"
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".m4v")
 
 # Maze template limits, relative to an outer platform radius of 1.0. Shared by
@@ -21,6 +22,10 @@ MAX_RING_PLUS_HOLE = 1.08
 
 class LabelingAborted(Exception):
     """Raised when a user aborts an interactive batch labeling session."""
+
+
+class UnknownSettingWarning(UserWarning):
+    """project_config.yaml has a name that is not a setting, often a misspelling."""
 
 
 def load_default_config() -> dict:
@@ -41,6 +46,23 @@ def config_mapping(settings: dict) -> dict:
     if not isinstance(settings, dict):
         raise ValueError("Project configuration must contain a mapping of settings")
     return settings
+
+
+def unknown_settings(settings: dict, known: dict, prefix: str = "") -> list[str]:
+    """Describe each name in *settings* that is not in *known*, with the closest real name.
+
+    *known* is the default configuration, which lists every setting.
+    """
+    found = []
+    for key, value in settings.items():
+        if key in known:
+            if isinstance(value, dict) and isinstance(known[key], dict):
+                found += unknown_settings(value, known[key], f"{prefix}{key}.")
+        elif prefix or key != "toolkit_version":  # Written by early versions.
+            close = difflib.get_close_matches(str(key), [str(name) for name in known], n=1)
+            hint = f" (did you mean '{prefix}{close[0]}'?)" if close else ""
+            found.append(f"unknown setting '{prefix}{key}'{hint}")
+    return found
 
 
 def normalize_video_config(table, project_path):
