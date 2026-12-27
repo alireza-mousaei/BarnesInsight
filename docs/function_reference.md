@@ -122,6 +122,27 @@ them with `on_existing="overwrite"`.
 > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
 > yourself. Otherwise the trial is saved as not escaped.
 
+### `annotate_errors`
+
+```python
+workflow.annotate_errors(path, *, on_existing=None)
+```
+
+Opens a player for each video with the fitted maze drawn on it, to count errors
+by hand. Click a hole at the start of each visit; the error is named by the
+same rules as in the analysis. Playback speed goes from 0.1× to 4×. The counts
+are saved after each video to `parameter_screen/hand_scores.csv` in the project
+folder, which `Parameter_screen.ipynb` reads, and the visits to
+`hand_scores_visits.csv` beside it. Returns the path of the first file.
+
+This step is optional and not part of the analysis. Run it after steps 2–4: a
+video without an escape hole, trial bounds or a usable maze file is skipped with
+a message. Resume opens only videos without hand scores; overwrite opens every
+video with its saved visits. See
+[tuning settings with hand scores](usage_reference.md#tuning-settings-with-hand-scores)
+for the controls and files, and for why the result should not decide your
+settings on its own.
+
 ### `move_matching_dlc_files`
 
 ```python
@@ -653,9 +674,19 @@ marked = mark_video_frames("trial.mp4", escaped=None, return_escaped=True)      
 saved = launch_batch_registration(["trial1.mp4", "trial2.mp4"], config=None)        # saved maze files
 ```
 
-`select_hole` and `mark_video_frames` raise
+The error annotator needs a fitted maze and the number of the escape hole:
+
+```python
+from error_annotator import annotate_visits
+from maze_registration_core import load_registration_json
+
+scores = annotate_visits("trial.mp4", load_registration_json("trial_maze.json"), escape_hole=7,
+                         start_frame=50, end_frame=4200)      # counts and time to find; None if skipped
+```
+
+`select_hole`, `mark_video_frames` and `annotate_visits` raise
 `project_config.LabelingAborted` when **Abort labeling** is clicked. Without
-`frame_rate_mode`, the player reads the timing settings from a
+`frame_rate_mode`, both players read the timing settings from a
 `project_config.yaml` beside the video. `max_trial_duration=` (seconds)
 likewise overrides the limit used to tick **Mouse entered the escape box**
 automatically.
@@ -667,6 +698,7 @@ automatically.
 | `python maze_registration.py [project folder or videos …] [--registration maze.json]` | Maze review window ([guide](maze_registration.md)) |
 | `python barnes_perspective.py [video] [--calibration correction.json]` | Perspective correction and export ([guide](perspective.md)) |
 | `python pyqt_player.py video` | Trial-marking player; prints the selected frames |
+| `python error_annotator.py project` | Count errors by hand in every video of a project (`workflow.annotate_errors`) |
 | `python widget.py video` | Escape-hole selection; prints the clicked position |
 | `python install.py [--test] [--environment DIR]` | Create a virtual environment ([installation](installation.md)) |
 | `python scripts/run_checks.py` | Run the test suite and save diagnostics in `test-results/` |

@@ -15,6 +15,7 @@ manuscript see [METHODS.md](../METHODS.md).
 - [Reproducibility reports](#reproducibility-reports)
 - [Maze QC images](#maze-qc-images)
 - [Escape-hole selection and trial marking](#escape-hole-selection-and-trial-marking)
+- [Tuning settings with hand scores](#tuning-settings-with-hand-scores)
 - [Review videos](#review-videos)
 - [Trajectory figures](#trajectory-figures)
 
@@ -451,6 +452,95 @@ always available.
 
 > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
 > yourself. Otherwise the trial is saved as not escaped.
+
+## Tuning settings with hand scores
+
+`Parameter_screen.ipynb` compares the analysis with videos you scored yourself
+and shows how `hotspot_radius`, `critical_angle`, `smoothing_window_seconds`,
+`max_gap_seconds` and `min_visit_seconds` change the agreement. It doesn't
+change any setting or result.
+
+> **This is an aid, not the deciding factor.** The screen can help you choose settings, but by no
+> means should it decide them for you. Its only reference is human scoring, and human judgment
+> can be biased and may not stay uniform even within one video. Values that match the hand scores
+> better can still make the analysis less accurate. Check every change against the videos before
+> you adopt it.
+
+### Counting errors by hand
+
+`workflow.annotate_errors(PROJECT_DIR)` opens a player for each video, starting
+at the marked trial start with the fitted maze drawn on the video. The escape
+hole is green, holes you have marked are grey and all others are yellow. Click a
+hole at the start of each visit. The click is counted with the same rules as in
+the analysis:
+
+| Click | Counted as |
+| --- | --- |
+| A hole that was not visited before | Reference error |
+| A visited hole, after another hole | Working error |
+| The hole that was visited last | Repetitive error |
+| The escape hole, for the first time | Escape hole found: sets the time to find it and ends the counting |
+| Anything after that | Not counted |
+
+The order of the visits in the video decides, not the order of your clicks. If
+you go back and add or delete a visit, the others are named again. Point at a
+hole to see its number and what a click would count as.
+
+| Control | Shortcut |
+| --- | --- |
+| Play or pause | Space |
+| Speed, 0.1× to 4× | Up and Down arrows |
+| Step one frame | Left and Right arrows |
+| Go to the trial start | Home |
+| Undo the last click | Ctrl+Z |
+| Delete the visits selected in the list | Delete |
+| Show or hide the maze (holes stay clickable) | M |
+
+Click a visit in the list to go to its frame. Playback pauses at the trial end.
+A click during playback is saved at the frame on screen, so pause or slow down
+when the time to find the escape hole must be exact. **Done** saves the video
+and opens the next one, **Skip video** leaves it as it was, and **Abort
+labeling** stops. If you never clicked the escape hole, **Done** asks whether the
+mouse really never visited it.
+
+A video needs its escape hole, trial bounds and an accepted or approved maze
+fit. Videos that aren't ready are listed and skipped. The analysis's own scores
+are never shown, so they can't influence yours.
+
+### The hand-score file
+
+`parameter_screen/hand_scores.csv` in the project folder has one row per video:
+
+| Column | Contents |
+| --- | --- |
+| `video` | File name, with or without its extension |
+| `animal` | Optional. Videos of the same animal are left out together when the screen checks its result on unseen videos. Without it, each video counts as a different animal and that check looks better than it should |
+| `Reference_error`, `Working_error`, `Repetitive_error` | Counts before the first visit to the escape hole |
+| `Time_to_find_escape_box` | Seconds from the marked start, or `never` |
+
+You can also fill it in by hand; `Parameter_screen.ipynb` creates it with your
+video names. Leave a cell blank if you didn't score it, and enter `0` for no
+errors. `Total_errors`, `Time_interacting_with_escape_box`,
+`Time_interacting_with_non_escape_holes` and `First_hole_angle_deviation` are
+used too if you add them. The annotation window fills in its four columns and
+keeps everything else.
+
+It also saves every visit you marked in `hand_scores_visits.csv` beside it, with
+its frame, time, hole, position and what it counted as. With
+`on_existing="overwrite"`, `annotate_errors` opens a video with these visits so
+you can correct them.
+
+### Reading the result
+
+The notebook changes one setting at a time, then tests every combination. With
+that many combinations, one always fits a few videos well by chance. Therefore it
+also picks the settings without one animal and tests them on that animal: judge
+the tuning by that result. If your current values are among those that do about
+as well as the best, there is no reason to change them.
+
+The screen scores videos with the installed version of the toolkit and checks
+its scores against the normal analysis. Repeat it after an update that changes
+scoring.
 
 ## Review videos
 

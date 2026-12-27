@@ -324,6 +324,28 @@ def _rejoin_split_visits(visits: pd.DataFrame, candidates: pd.DataFrame) -> pd.D
     return rejoined
 
 
+def classify_visits(holes, escape_hole):
+    """Name the error of each visit, from the visited holes in order.
+
+    A first visit to a hole is a ``Reference_error``, going back to the hole
+    that was visited last a ``Repetitive_error``, and any other return a
+    ``Working_error``. Errors count only until the escape hole is found: its
+    first visit and all later visits are ``None``. The analysis and the manual
+    annotator both use these rules.
+    """
+    kinds, seen, previous = [], set(), None
+    for hole in holes:
+        if hole == escape_hole or escape_hole in seen:
+            kinds.append(None)
+        elif hole not in seen:
+            kinds.append('Reference_error')
+        else:
+            kinds.append('Repetitive_error' if hole == previous else 'Working_error')
+        seen.add(hole)
+        previous = hole
+    return kinds
+
+
 def _smooth_trajectory(coords: np.ndarray, times: np.ndarray, window_seconds: float | None) -> np.ndarray:
     """Optional light time-aware denoising before path-length & speed integration.
 
@@ -564,15 +586,9 @@ def calculate_indices(
     # The exclusive trace defines the same visits for scoring and annotations.
     error_columns = ['Reference_error', 'Working_error', 'Repetitive_error']
     increments = np.zeros((len(full_frames), 3), dtype=np.int64)
-    seen = set()
-    previous = None
-    for c, sf, ef in considered:
-        repetitive = int(previous is not None and c == previous)
-        working = int(c in seen and not repetitive)
-        reference = int(c not in seen)
-        increments[sf - start_frame] += (reference, working, repetitive)
-        seen.add(c)
-        previous = c
+    kinds = classify_visits([c for c, _sf, _ef in considered], escape_box_cluster)
+    for (_c, sf, _ef), kind in zip(considered, kinds):
+        increments[sf - start_frame, error_columns.index(kind)] += 1
     cumulative = increments.cumsum(axis=0)
     event_timeline = pd.DataFrame(cumulative, columns=error_columns)
     event_timeline.insert(0, 'Frame', full_frames)

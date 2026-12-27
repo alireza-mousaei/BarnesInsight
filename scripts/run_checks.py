@@ -45,10 +45,10 @@ def main():
     for folder in (ROOT, ROOT / 'tests', ROOT / 'scripts'):
         for path in folder.glob('*.py'):
             ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-    notebook = json.loads((ROOT / 'Analysis_workflow.ipynb').read_text(encoding='utf-8'))
-    for cell in notebook['cells']:
-        if cell['cell_type'] == 'code':
-            ast.parse(''.join(cell['source']), filename='Analysis_workflow.ipynb')
+    for path in ROOT.glob('*.ipynb'):
+        for cell in json.loads(path.read_text(encoding='utf-8'))['cells']:
+            if cell['cell_type'] == 'code':
+                ast.parse(''.join(cell['source']), filename=path.name)
     suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'), top_level_dir=str(ROOT))
     with (directory / 'unittest.log').open('w', encoding='utf-8') as log:
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):

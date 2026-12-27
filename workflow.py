@@ -2114,6 +2114,103 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
     print(f"Updated start/end frames for {processed} videos")
 
 
+def annotate_errors(path: str, *, on_existing=None) -> Path:
+    """Count errors by hand, by clicking the holes the mouse visits in each video.
+
+    Opens a player per video with the fitted maze drawn on it. Click a hole
+    each time the mouse visits it: the first visit to a hole is counted as a
+    reference error, going back to the hole visited last as a repetitive error
+    and any other return as a working error, as in the analysis. Counting stops
+    at the first click on the escape hole. The toolkit's own scores are not
+    shown, so they cannot influence yours.
+
+    Each video needs its escape hole, its trial bounds and a maze file that the
+    analysis would accept. A video that is not ready is listed and skipped.
+
+    The counts are saved after each video to
+    ``<project>/parameter_screen/hand_scores.csv``, which
+    ``Parameter_screen.ipynb`` compares with the analysis, and every marked
+    visit to ``hand_scores_visits.csv`` beside it. Other rows and columns in
+    these files are kept. **Skip video** moves on without saving, and
+    **Abort labeling** stops.
+
+    Parameters
+    ----------
+    path:
+        Project folder.
+    on_existing:
+        If some videos already have hand scores: ``"skip"``, ``"overwrite"``
+        (open every video, starting from its saved visits) or ``"resume"``
+        (only videos without hand scores). ``None`` asks.
+
+    Returns
+    -------
+    pathlib.Path
+        The hand-score file.
+    """
+    import hand_scores
+    from error_annotator import annotate_visits
+
+    project_path = Path(path)
+    config = load_project_config(project_path)
+    table = load_video_config(project_path, write_back=False)
+    scores_file = hand_scores.write_hand_score_template(project_path)
+    visits_file = hand_scores.visits_path(scores_file)
+    done = hand_scores.scored_videos(scores_file)
+    videos = _project_videos(project_path, table)
+    action = existing_action(
+        any(video_name_key(video) in done for video in videos), on_existing, label="Hand scores")
+    if action == "skip":
+        return scores_file
+
+    processed = 0
+    for video, (_, row) in zip(videos, table.iterrows()):
+        if action == "resume" and video_name_key(video) in done:
+            continue
+        try:
+            if not video.exists():
+                raise FileNotFoundError(f"{video} does not exist")
+            click = _escape_click(row["escape_box_coordinates"])
+            if click is None:
+                raise ValueError("no escape hole is selected (workflow.select_escape_boxes)")
+            if _trial_not_marked(row["start_frame"], row["end_frame"]):
+                raise ValueError("no trial start or end is marked (workflow.mark_start_end)")
+            maze_file = project_maze_json(project_path, video)
+            if not maze_file.exists():
+                raise MissingMazeFileError(_missing_maze_message(video, maze_file))
+            reg_core.require_upright_registration(maze_file, video)
+            maze = reg_core.load_registration_json(maze_file)
+            reg_core.check_registration_approved(maze, label=maze_file.name)
+            escape_hole = _match_escape_hole(maze, click)
+        except (OSError, ValueError, reg_core.MazeRegistrationNotApproved) as exc:
+            print(f"Skipping {video.name}: {exc}")
+            continue
+
+        def save(visits, scores, video=video):
+            # The counts go last: a video counts as done once they are there.
+            hand_scores.save_visits(visits_file, video, visits)
+            hand_scores.save_hand_score(scores_file, video, scores)
+
+        print(f"Counting errors in {video}")
+        try:
+            result = annotate_visits(
+                video, maze, escape_hole,
+                start_frame=row["start_frame"], end_frame=row["end_frame"],
+                frame_rate=config["video_fps"], frame_rate_mode=config["frame_rate_mode"],
+                max_trial_duration=config["max_trial_duration"],
+                visits=hand_scores.load_visits(visits_file, video), save=save,
+            )
+        except LabelingAborted:
+            print("Error annotation stopped; saved counts were kept.")
+            break
+        if result is None:
+            print("Not saved; any earlier counts for this video were kept")
+        else:
+            processed += 1
+    print(f"Saved error counts for {processed} videos in {scores_file}")
+    return scores_file
+
+
 def move_matching_csvs(
     videos_dir: str, csv_dir: str, config: dict, *, recursive: bool = True, on_existing=None
 ) -> list[Path]:

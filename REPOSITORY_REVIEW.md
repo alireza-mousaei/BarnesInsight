@@ -1,6 +1,6 @@
 # Known limitations
 
-Updated 2026-12-26. Open issues to keep in mind when interpreting results. Usage
+Updated 2026-12-27. Open issues to keep in mind when interpreting results. Usage
 is described in the [README](README.md) and [docs](docs/usage_reference.md), and
 definitions in [METHODS.md](METHODS.md).
 
@@ -58,9 +58,15 @@ Maze registration was checked on median backgrounds from 372 videos of three
 setups (see [maze registration](docs/maze_registration.md#how-the-fit-works)),
 and the analysis is covered by synthetic tests. Hole visits, errors and
 latencies have not yet been compared with manual scoring on a labelled set of
-real recordings. A small set of representative, hand-scored videos should be
-kept and re-checked whenever scoring code changes, including variable-rate
-videos and strongly oblique cameras.
+real recordings. `workflow.annotate_errors` and `Parameter_screen.ipynb` let you
+make that comparison for your own videos. A small set of representative,
+hand-scored videos should be kept and re-checked whenever scoring code changes,
+including variable-rate videos and strongly oblique cameras.
+
+Hand scores are not a ground truth either: people differ, and one person's
+judgment can be biased or drift within a video. Settings tuned to them can copy
+those habits. The parameter screen is therefore an aid for choosing settings and
+should not decide them on its own. It has been tested on simulated videos only.
 
 ## Software
 

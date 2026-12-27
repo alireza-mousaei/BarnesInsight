@@ -167,6 +167,7 @@ All files are saved in the project folder, wherever the videos are stored.
 | `<video>_maze.json` | The fitted maze, its quality metrics and review status |
 | `<video>_annotated.mp4` | Review video (optional) |
 | `<video>_trajectory.png` | Trajectory figure (optional) |
+| `parameter_screen/` | Your hand scores and the results of comparing the settings with them (optional) |
 | `run_reports/run_*.json` and `.log` | Settings, inputs, software versions and outcome of each analysis or review-video run |
 | `run_reports/maze_qc/<video>_maze_qc.png` | The current maze fit drawn on the image it was fitted on, with its status, score, review and the escape hole, saved after each fit |
 | `run_reports/maze_backups/` | Timestamped backups of replaced `<video>_maze.json` files (created only when overwriting an existing fit) |
@@ -214,6 +215,25 @@ Every setting has a comment in `project_config.yaml`; the
 Pixel settings are in maze-plane pixels. These equal video pixels for an
 overhead camera, so they depend on resolution and zoom: check them whenever
 your camera setup changes.
+
+### Compare the settings with hand scores
+
+Optionally, score some of your videos by hand and see which values of
+`hotspot_radius`, `critical_angle`, `smoothing_window_seconds`,
+`max_gap_seconds` and `min_visit_seconds` agree best with you:
+
+1. `workflow.annotate_errors(PROJECT_DIR)` plays each video with the fitted maze
+   drawn on it, at 0.1× to 4× speed. Click a hole at the start of each visit;
+   the error is counted as reference, working or repetitive for you. You can
+   also type existing counts into a CSV file.
+2. [Parameter_screen.ipynb](Parameter_screen.ipynb) tests a range of values for
+   each setting, alone and in every combination, against those counts.
+
+> **This is an aid, not the deciding factor.** The screen can help you choose settings, but by no
+> means should it decide them for you. Its only reference is human scoring, and human judgment
+> can be biased and may not stay uniform even within one video.
+
+See [tuning settings with hand scores](docs/usage_reference.md#tuning-settings-with-hand-scores).
 
 ## Documentation
 
