@@ -29,13 +29,13 @@ from tests.test_video_orientation import picture, write_rotated_video
 HOLES, SIZE, FPS = 12, (320, 240), 10
 
 
-def fitted_maze(size=SIZE, *, approved=True, **template):
+def fitted_maze(size=SIZE, *, approved=True):
     """A round overhead maze in the middle of the picture."""
     width, height = size
     radius = 0.47 * min(size)
     result = core.build_registration_from_homography(
         np.array([[radius, 0, width / 2], [0, radius, height / 2], [0, 0, 1.0]]),
-        core.MazeTemplateConfig(num_holes=HOLES, ring_radius=0.85, hole_radius=0.06, **template),
+        core.MazeTemplateConfig(num_holes=HOLES, ring_radius=0.85, hole_radius=0.06),
         image=np.full((height, width, 3), 200, np.uint8), image_size=size)
     result.registration_source.update(user_reviewed=approved, user_approved=approved)
     return result
@@ -385,18 +385,23 @@ class ProjectStepTests(AnnotatorTestCase):
         self.run_step("skip")
         self.assertEqual(len(self.opened), 1)
 
-    def test_overwrite_continues_from_saved_visits_and_can_be_left_unchanged(self):
+    def test_overwrite_starts_clean_and_replaces_counts_only_when_saved(self):
         self.run_step()
         before = self.scores.read_bytes()
+        visits_file = hand_scores.visits_path(self.scores)
         self.opened.clear()
-        # A new fit can number the holes differently; the visits stay where they were clicked.
-        core.save_registration_json(self.root / "a_maze.json", fitted_maze(reference_slot=3))
         self.run_step("overwrite", visits=(), last=annotator.ErrorAnnotator.reject)
-        kinds = "Reference_error", "Repetitive_error", "Escape_hole"
-        for (_name, escape, visits), holes in zip(self.opened, [(10, 10, 1), (1, 1, 4)]):
-            self.assertEqual(visits, list(zip((10, 12, 20), holes, kinds)))
-            self.assertEqual(escape, holes[-1])
-        self.assertEqual(self.scores.read_bytes(), before)
+        self.assertEqual(self.opened, [("a", 4, []), ("b", 4, [])])
+        self.assertEqual(self.scores.read_bytes(), before)  # Skipped videos keep their counts.
+        self.assertEqual(len(pd.read_csv(visits_file)), 6)
+
+        self.run_step("overwrite", visits=[(15, 2), (25, 4)], last=lambda window: (
+            window.finish_and_close() if window.video_path.endswith("a.avi") else self.close(window)))
+        table = hand_scores.load_hand_scores(self.scores)[["Reference_error", "Repetitive_error"]]
+        self.assertEqual(table.to_numpy().tolist(), [[1, 0], [1, 1]])
+        visits = pd.read_csv(visits_file)
+        self.assertEqual(visits.loc[visits["video"] == "a.avi", "Frame"].tolist(), [15, 25])
+        self.assertEqual(visits.loc[visits["video"] == "b.avi", "Frame"].tolist(), [10, 12, 20])
 
     def test_abort_stops_and_keeps_saved_videos(self):
         def finish_then_abort(window):

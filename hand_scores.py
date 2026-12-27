@@ -152,15 +152,6 @@ def save_hand_score(path, video, scores: dict) -> None:
     write_csv(table, path, index=False, sep=separator, encoding="utf-8-sig" if marked else "utf-8")
 
 
-def load_visits(path, video) -> pd.DataFrame:
-    """One video's saved visits, in order; empty if none were saved."""
-    if not Path(path).exists():
-        return pd.DataFrame(columns=VISIT_COLUMNS)
-    table = pd.read_csv(path)
-    mine = [video_name_key(name) == video_name_key(video) for name in table["video"]]
-    return table[mine].reset_index(drop=True)
-
-
 def save_visits(path, video, visits: pd.DataFrame) -> None:
     """Replace one video's visits and keep those of the other videos."""
     path = Path(path)

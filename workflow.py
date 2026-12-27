@@ -2140,8 +2140,9 @@ def annotate_errors(path: str, *, on_existing=None) -> Path:
         Project folder.
     on_existing:
         If some videos already have hand scores: ``"skip"``, ``"overwrite"``
-        (open every video, starting from its saved visits) or ``"resume"``
-        (only videos without hand scores). ``None`` asks.
+        (count every video again, starting with no visits) or ``"resume"``
+        (only videos without hand scores). ``None`` asks. A video's old counts
+        are replaced when its new ones are saved.
 
     Returns
     -------
@@ -2198,7 +2199,7 @@ def annotate_errors(path: str, *, on_existing=None) -> Path:
                 start_frame=row["start_frame"], end_frame=row["end_frame"],
                 frame_rate=config["video_fps"], frame_rate_mode=config["frame_rate_mode"],
                 max_trial_duration=config["max_trial_duration"],
-                visits=hand_scores.load_visits(visits_file, video), save=save,
+                save=save,
             )
         except LabelingAborted:
             print("Error annotation stopped; saved counts were kept.")

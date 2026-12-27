@@ -526,9 +526,12 @@ used too if you add them. The annotation window fills in its four columns and
 keeps everything else.
 
 It also saves every visit you marked in `hand_scores_visits.csv` beside it, with
-its frame, time, hole, position and what it counted as. With
-`on_existing="overwrite"`, `annotate_errors` opens a video with these visits so
-you can correct them.
+its frame, time, hole, position and what it counted as.
+
+If some videos already have hand scores, `annotate_errors` asks what to do.
+Resume (`r`) opens only the videos without any. Overwrite (`y`) opens every video
+with no visits marked, so you count it again from zero. Its old counts and visits
+are replaced when you click **Done**; a video you skip keeps them.
 
 ### Reading the result
 

@@ -137,8 +137,9 @@ folder, which `Parameter_screen.ipynb` reads, and the visits to
 
 This step is optional and not part of the analysis. Run it after steps 2–4: a
 video without an escape hole, trial bounds or a usable maze file is skipped with
-a message. Resume opens only videos without hand scores; overwrite opens every
-video with its saved visits. See
+a message. Resume opens only videos without hand scores; overwrite counts every
+video again from zero, and replaces a video's old counts when you click
+**Done**. See
 [tuning settings with hand scores](usage_reference.md#tuning-settings-with-hand-scores)
 for the controls and files, and for why the result should not decide your
 settings on its own.

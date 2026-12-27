@@ -142,18 +142,14 @@ class MazeCanvas(QWidget):
         rect, (width, height) = self.picture_rect(), self._maze_size
         return QPointF(rect.x() + point[0] * rect.width() / width, rect.y() + point[1] * rect.height() / height)
 
-    def nearest_holes(self, points) -> np.ndarray:
-        """The hole nearest to each point in image pixels."""
-        return np.linalg.norm(self.centers[None] - np.reshape(points, (-1, 1, 2)), axis=2).argmin(axis=1)
-
     def hole_at(self, position) -> int | None:
         """The hole a click at this widget position belongs to, or ``None``."""
         rect, (width, height) = self.picture_rect(), self._maze_size
         point = np.array([(position.x() - rect.x()) * width / rect.width(),
                           (position.y() - rect.y()) * height / rect.height()])
-        hole = int(self.nearest_holes(point)[0])
-        near = np.linalg.norm(self.centers[hole] - point) <= CLICK_REACH * self.radii[hole]
-        return hole if near else None
+        distance = np.linalg.norm(self.centers - point, axis=1)
+        hole = int(distance.argmin())
+        return hole if distance[hole] <= CLICK_REACH * self.radii[hole] else None
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
@@ -239,19 +235,15 @@ class ErrorAnnotator(VideoPlayer):
     TIMING_FAILED = "Frame timing unavailable; visits cannot be marked."
 
     def __init__(self, video_path, maze, escape_hole, *, start_frame=None, end_frame=None, frame_rate=None,
-                 frame_rate_mode=None, max_trial_duration=None, visits=None, save=None):
+                 frame_rate_mode=None, max_trial_duration=None, save=None):
         self.maze, self.escape_hole = maze, int(escape_hole)
         self._requested_trial = (start_frame, end_frame)
         self.trial = None  # First and last frame, known once the frame times are.
-        self.visits = []
+        self.visits: list[Visit] = []
         self._save = save
         self._changed = False
         self._last_playing_frame = None
         super().__init__(video_path, frame_rate, frame_rate_mode, max_trial_duration)
-        if visits is not None and len(visits):
-            holes = self.canvas.nearest_holes(visits[["X", "Y"]].to_numpy(dtype=float))
-            self.visits = [Visit(int(frame), int(hole), i)
-                           for i, (frame, hole) in enumerate(zip(visits["Frame"], holes))]
         self._refresh()
 
     # --- window -----------------------------------------------------------------------------
@@ -498,7 +490,7 @@ class ErrorAnnotator(VideoPlayer):
         }
 
     def visit_table(self) -> pd.DataFrame:
-        """The visits as saved. Positions allow the visits to be read back after a new maze fit."""
+        """The visits as saved. Positions stay valid if a new maze fit numbers the holes differently."""
         first = self.trial[0]
         return pd.DataFrame([{
             "Frame": visit.frame, "Trial_time_seconds": round(float(
@@ -662,7 +654,7 @@ class ErrorAnnotator(VideoPlayer):
 
 
 def annotate_visits(video_path, maze, escape_hole, *, start_frame=None, end_frame=None, frame_rate=None,
-                    frame_rate_mode=None, max_trial_duration=None, visits=None, save=None):
+                    frame_rate_mode=None, max_trial_duration=None, save=None):
     """Open the annotation window for one video and return its hand scores.
 
     Parameters
@@ -677,9 +669,6 @@ def annotate_visits(video_path, maze, escape_hole, *, start_frame=None, end_fram
         The marked trial. Visits outside it are not counted.
     frame_rate, frame_rate_mode, max_trial_duration:
         The project's settings, so frames and the time limit match the analysis.
-    visits:
-        Table of visits saved earlier, to continue from. They are matched to
-        the holes of *maze* by position, so they survive a new maze fit.
     save:
         Called as ``save(visits, scores)`` when the user saves. If it raises
         ``OSError`` or ``ValueError``, the message is shown and the window
@@ -703,7 +692,7 @@ def annotate_visits(video_path, maze, escape_hole, *, start_frame=None, end_fram
         app.setQuitOnLastWindowClosed(False)
     window = ErrorAnnotator(
         str(video_path), maze, escape_hole, start_frame=start_frame, end_frame=end_frame, frame_rate=frame_rate,
-        frame_rate_mode=frame_rate_mode, max_trial_duration=max_trial_duration, visits=visits, save=save)
+        frame_rate_mode=frame_rate_mode, max_trial_duration=max_trial_duration, save=save)
     window.setModal(True)
     window.exec()
     if window.aborted:
