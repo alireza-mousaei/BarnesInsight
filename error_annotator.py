@@ -109,6 +109,12 @@ class MazeCanvas(QWidget):
         self._frame_waiting = False
         self.update()
 
+    def show_visited(self, holes):
+        """Color the visited holes, and drop the tint of a click that may have been undone."""
+        self.visited = set(holes)
+        self._flash_timer.stop()
+        self._end_flash()
+
     def flash(self, hole, color):
         """Tint a hole for a moment, to confirm a click."""
         color = QColor(color)
@@ -584,8 +590,7 @@ class ErrorAnnotator(VideoPlayer):
                 item.setToolTip(text)
                 self.visitTable.setItem(row, column, item)
         self.visitTable.scrollToBottom()
-        self.canvas.visited = {visit.hole for visit, kind in named if kind != "Outside_trial"}
-        self.canvas.update()
+        self.canvas.show_visited(visit.hole for visit, kind in named if kind != "Outside_trial")
 
     # --- saving and closing -------------------------------------------------------------------
 

@@ -470,8 +470,9 @@ change any setting or result.
 
 `workflow.annotate_errors(PROJECT_DIR)` opens a player for each video, starting
 at the marked trial start with the fitted maze drawn on the video. The escape
-hole is green, holes you have marked are grey and all others are yellow. Click a
-hole at the start of each visit. The click is counted with the same rules as in
+hole is green, holes you have marked are grey and all others are yellow. A hole
+stays grey while any visit to it is left in the list. Click a hole at the start
+of each visit. The click is counted with the same rules as in
 the analysis:
 
 | Click | Counted as |

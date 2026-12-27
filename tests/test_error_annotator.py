@@ -146,6 +146,22 @@ class AnnotatorWindowTests(AnnotatorTestCase):
         QTest.keyClick(window, Qt.Key.Key_Delete)
         self.assertEqual(self.named(window), [(20, 3, "Reference_error")])
 
+    def test_undoing_a_click_restores_the_picture_at_once(self):
+        window = self.open()
+        window._go_to(10)
+        wait_for_gui(lambda: window._shown_frame == 10)
+
+        def picture_now():
+            return window.canvas.grab().toImage()
+
+        for hole in (3, 0):  # Hole 0 is the escape hole.
+            for remove in (window.undo, lambda: (window.visitTable.selectRow(0), window.delete_selected())):
+                before = picture_now()
+                self.click(window, hole)
+                self.assertNotEqual(picture_now(), before)
+                remove()
+                self.assertEqual(picture_now(), before)
+
     def test_stray_clicks_are_not_counted(self):
         window = self.open()
         self.mark(window, 10, 3)
