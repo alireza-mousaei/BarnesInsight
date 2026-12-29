@@ -140,7 +140,8 @@ ear, right ear and thorax]** keypoints and the posterior centroid that of the
 **[hip, left and right hind paws and tail base]**. Each keypoint was weighted
 by its likelihood `p` as `w(p) = (f(p) − f(0)) / (f(1) − f(0))`, with
 `f(p) = 0.30·σ(9(p − 0.35)) + 0.70·σ(50(p − 0.75))`, `σ` the logistic function,
-and `w = 0` for `p < 0.20`. When only one centroid was missing on a frame, it
+and `w = 0` for `p < 0.20` **[or, with `keypoint_weighting: linear`, as
+`w(p) = p`]**. When only one centroid was missing on a frame, it
 was reconstructed from the other using the anterior-to-posterior vector of the
 nearest frame within 2 s on which both were observed (the earlier frame on
 ties); reconstructed centroids were never used for further reconstruction.
@@ -231,7 +232,7 @@ used.
 | Pose filtering | `average_mouse_body_length` | 50 | maze-plane pixels |
 | Pose filtering | `anatomical_coherence_body_lengths` | 1.5 | body lengths from the per-frame median keypoint |
 | Pose filtering | `body_length_per_second_threshold` | 10 | body lengths/s (500 maze-plane pixels/s) |
-| Centroids | Likelihood weighting | double logistic | see text; zero below 0.20 |
+| Centroids | `keypoint_weighting` | double_sigmoid | `double_sigmoid`: see text, zero below 0.20; `linear`: weight = likelihood |
 | Centroids | Single-centroid reconstruction window | 2 | s on either side |
 | Visits | `hotspot_radius` | 15 | maze-plane pixels added to the hole radius |
 | Visits | `critical_angle` | 45 | degrees |

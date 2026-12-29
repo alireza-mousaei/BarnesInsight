@@ -622,6 +622,7 @@ centroids = bm.dlc_to_centroids(
     start_frame, end_frame, maze_df=maze, timing=timing,
     maze_buffer_zone=config["maze_buffer_zone"],
     dlc_confidence_cutoff=config["dlc_confidence_cutoff"],
+    keypoint_weighting=config["keypoint_weighting"],
     average_mouse_body_length=config["average_mouse_body_length"],
     body_length_per_second_threshold=config["body_length_per_second_threshold"],
     anatomical_coherence_body_lengths=config["anatomical_coherence_body_lengths"],
@@ -654,7 +655,7 @@ built-in groups `workflow.DEFAULT_ANTERIOR` and `workflow.DEFAULT_POSTERIOR`.
 | `maze_plane.plane_maze_dataframe(result, plane, frames)` | Per-frame hole and rim geometry in the maze plane |
 | `maze_plane.rectify_keypoints(dlc, plane)` | Maps every keypoint into the maze plane |
 | `barnes_maze.match_escape_box_to_cluster(maze_df, xy, num_of_holes=None)` | Number of the hole nearest `xy`; warns when the click is far from every hole |
-| `barnes_maze.dlc_to_centroids(...)` | Keypoint filters, likelihood weighting and single-centroid reconstruction; `weight_function` replaces the default weighting (`dlc_processing.linear_confidence_weights` gives linear weights) |
+| `barnes_maze.dlc_to_centroids(...)` | Keypoint filters, likelihood weighting and single-centroid reconstruction; `keypoint_weighting` is `"double_sigmoid"` (default) or `"linear"`, and a `weight_function` of your own replaces both |
 | `barnes_maze.merge_and_calculate_distances(...)` | Body angle, distances and smoothed per-frame hole interactions |
 | `barnes_maze.calculate_indices(...)` | Visit cleanup, exclusive assignment, errors, latency, visit times, first-hole angle, distance and speed; returns the scored table, the indices and, with `return_event_timeline=True`, the error timeline |
 | `barnes_maze.format_table_for_export(table)` | Rounds a table as the CSV exports do |

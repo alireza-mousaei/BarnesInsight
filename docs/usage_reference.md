@@ -112,6 +112,7 @@ saved frame numbers; check trial bounds after changing it.
 | `average_mouse_body_length` | 50 | Body length in maze-plane pixels, the unit for the next two settings |
 | `anatomical_coherence_body_lengths` | 1.5 | On frames with ≥ 3 remaining keypoints, reject keypoints farther than this many body lengths from their median; `null` disables |
 | `body_length_per_second_threshold` | 10 | Reject a keypoint whose move from its last accepted position implies a faster speed (500 maze-plane px/s by default) |
+| `keypoint_weighting` | `double_sigmoid` | How much each accepted keypoint counts in its centroid: `double_sigmoid` or `linear` |
 
 Filters run in the order of the table, so a keypoint that jumps away from the
 body cannot become the reference for the speed filter. The speed filter uses
@@ -120,14 +121,18 @@ keypoints are averaged into an anterior and a posterior centroid, weighted by
 their likelihood `p`:
 
 ```text
-f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
-w(p) = (f(p) - f(0)) / (f(1) - f(0))   for p >= 0.20, otherwise 0
+double_sigmoid:  f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
+                 w(p) = (f(p) - f(0)) / (f(1) - f(0))   for p >= 0.20, otherwise 0
+linear:          w(p) = p
+
 centroid = sum(w(p) * xy) / sum(w(p))
 ```
 
-`expit(x) = 1 / (1 + exp(-x))`. This weighting is fixed in
-`dlc_processing.confidence_weight`. Raising `dlc_confidence_cutoff` rejects more
-points, but lowering it below 0.20 does not give weight to points below 0.20.
+`expit(x) = 1 / (1 + exp(-x))`. With `double_sigmoid`, the weight rises steeply
+around `p` = 0.75: a keypoint at 0.5 counts 23% as much as one at 1, and one at
+0.8 already counts 94%. With `linear`, these are 50% and 80%. Raising
+`dlc_confidence_cutoff` rejects more points in both cases. Lowering it below 0.20
+adds points only with `linear`, because `double_sigmoid` gives them no weight.
 
 When one centroid is missing on a frame, it is rebuilt from the other one with
 the anterior-to-posterior vector of the nearest frame (within 2 s; the earlier

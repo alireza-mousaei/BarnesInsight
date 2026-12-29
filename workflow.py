@@ -1327,6 +1327,7 @@ def recognize_maze_and_process(
         maze_df=plane_maze_df,
         maze_buffer_zone=config["maze_buffer_zone"],
         dlc_confidence_cutoff=config["dlc_confidence_cutoff"],
+        keypoint_weighting=config["keypoint_weighting"],
         average_mouse_body_length=config["average_mouse_body_length"],
         body_length_per_second_threshold=config["body_length_per_second_threshold"],
         anatomical_coherence_body_lengths=config.get("anatomical_coherence_body_lengths"),

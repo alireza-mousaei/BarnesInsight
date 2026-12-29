@@ -26,11 +26,12 @@ body_length_per_second_threshold: 10  # Maximum speed of each keypoint, in body 
 # Reject keypoints farther than this many body lengths from the per-frame median (null disables).
 anatomical_coherence_body_lengths: 1.5
 
-# Accepted-keypoint weights use the fixed, endpoint-normalized double sigmoid:
-# f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
-# w(p) = (f(p) - f(0)) / (f(1) - f(0)); w(p) = 0 below p = 0.20.
-# Centroids use sum(w * xy) / sum(w). A higher confidence cutoff still applies;
-# lowering the cutoff below 0.20 does not lower the weighting function's floor.
+# Weight of an accepted keypoint with likelihood p; centroids are sum(w * xy) / sum(w).
+#   double_sigmoid: uncertain points count for little, and points below 0.20 for nothing.
+#     f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
+#     w(p) = (f(p) - f(0)) / (f(1) - f(0)); w(p) = 0 below p = 0.20.
+#   linear: w(p) = p. Only dlc_confidence_cutoff excludes uncertain points.
+keypoint_weighting: double_sigmoid
 
 # Save per-frame centroids CSV as well as the always-saved merged/indices/timeline CSVs.
 save_all_generated_dataframes: false

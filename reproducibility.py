@@ -119,9 +119,10 @@ def source_manifest():
     commit = _command(['git', 'rev-parse', 'HEAD'], root)
     dirty = _command(['git', 'status', '--porcelain', '--untracked-files=no'], root) if commit else None
     algorithms = {}
-    # Capture fixed weighting and registration choices directly from their source,
+    # Capture weighting functions and registration choices directly from their source,
     # without maintaining a second set of numerical constants in the logger.
     for filename, function in (('dlc_processing.py', 'confidence_weight'),
+                               ('dlc_processing.py', 'linear_confidence_weights'),
                                ('maze_registration_core.py', 'auto_register_maze')):
         try:
             source = (root / filename).read_text(encoding='utf-8')

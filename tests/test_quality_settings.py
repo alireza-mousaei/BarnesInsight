@@ -12,9 +12,11 @@ import numpy as np
 import pandas as pd
 import yaml
 
+import dlc_processing
 from dlc_processing import dlc_to_centroids, filter_dlc_detections, confidence_weight
 from project_config import (
-    DEFAULT_CONFIG_PATH, UnknownSettingWarning, config_mapping, load_default_config, normalize_video_config,
+    DEFAULT_CONFIG_PATH, KEYPOINT_WEIGHTINGS, UnknownSettingWarning, config_mapping, load_default_config,
+    normalize_video_config, validate_analysis_config,
 )
 from quality_checks import MissingMouseCoordinatesWarning, trial_quality_notes, warn_missing_mouse_coordinates
 from tests.helpers import detections, maze
@@ -53,7 +55,7 @@ class ConfigurationTests(unittest.TestCase):
             project = Path(directory)
             workflow.load_project_config(project)
             text = (project / workflow.CONFIG_FILE).read_text()
-            self.assertIn('# Accepted-keypoint weights use the fixed, endpoint-normalized double sigmoid:', text)
+            self.assertIn('# Weight of an accepted keypoint with likelihood p;', text)
             self.assertIn('# Automatic geometric maze registration settings', text)
 
     def test_misspelled_settings_warn_with_a_suggestion_and_use_the_default(self):
@@ -168,6 +170,24 @@ class SigmoidCentroidTests(unittest.TestCase):
         self.assertEqual(confidence_weight(1), 1)
         self.assertGreater(confidence_weight(.20), 0)
         self.assertTrue(np.all(np.diff(confidence_weight(np.linspace(0, 1, 1001))) >= 0))
+
+    def test_weighting_setting_chooses_the_function_and_rejects_other_names(self):
+        self.assertEqual(set(dlc_processing.KEYPOINT_WEIGHTS), set(KEYPOINT_WEIGHTINGS))
+        data = detections({"nose": [[0, 0, .5]], "ear": [[30, 0, 1]], "hip": [[60, 0, 1]]})
+
+        def anterior(**settings):
+            return dlc_to_centroids(data, ["nose", "ear"], ["hip"], 0, 0, maze_df=maze([0]), **settings).iloc[0, 1]
+
+        self.assertAlmostEqual(anterior(keypoint_weighting="linear"), 30 / 1.5)
+        self.assertAlmostEqual(anterior(), 30 / (1 + float(confidence_weight(.5))))
+        self.assertEqual(anterior(), anterior(keypoint_weighting="double_sigmoid"))
+        config = load_default_config()
+        self.assertEqual(config["keypoint_weighting"], "double_sigmoid")
+        for value in ("sigmoid", "Linear", None, True):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "keypoint_weighting"):
+                validate_analysis_config(config | {"keypoint_weighting": value})
+        with self.assertRaisesRegex(ValueError, "keypoint_weighting"):
+            anterior(keypoint_weighting="sigmoid")
 
     def test_default_cutoff_and_sigmoid_calculate_the_expected_centroid(self):
         data = detections({"low": [[0, 0, .1999]], "boundary": [[10, 0, .2]],

@@ -19,6 +19,9 @@ RING_RADIUS_RANGE = (0.15, 0.99)
 HOLE_RADIUS_RANGE = (0.005, 0.30)
 MAX_RING_PLUS_HOLE = 1.08
 
+# Choices for keypoint_weighting; dlc_processing.KEYPOINT_WEIGHTS has their functions.
+KEYPOINT_WEIGHTINGS = ("double_sigmoid", "linear")
+
 
 class LabelingAborted(Exception):
     """Raised when a user aborts an interactive batch labeling session."""
@@ -246,6 +249,7 @@ def validate_analysis_config(config):
     if config.get("anatomical_coherence_body_lengths") is not None:
         positive_float(config["anatomical_coherence_body_lengths"], "anatomical_coherence_body_lengths")
     probability(config["dlc_confidence_cutoff"], "dlc_confidence_cutoff")
+    validate_keypoint_weighting(config["keypoint_weighting"])
     buffer = float(config["maze_buffer_zone"])
     if not math.isfinite(buffer) or buffer <= -1:
         raise ValueError("maze_buffer_zone must be finite and greater than -1")
@@ -272,6 +276,12 @@ def hole_count(value) -> int:
 def validate_frame_rate_mode(value):
     if value not in ("constant", "variable"):
         raise ValueError("frame_rate_mode must be 'constant' or 'variable'")
+    return value
+
+
+def validate_keypoint_weighting(value):
+    if value not in KEYPOINT_WEIGHTINGS:
+        raise ValueError("keypoint_weighting must be 'double_sigmoid' or 'linear'")
     return value
 
 
