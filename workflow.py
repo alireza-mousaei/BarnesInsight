@@ -48,6 +48,7 @@ from project_config import (
     LabelingAborted,
     VIDEO_EXTENSIONS,
     UnknownSettingWarning,
+    annotation_colors,
     config_mapping,
     duplicate_video_names,
     escaped_flag,
@@ -63,7 +64,10 @@ from project_config import (
     validate_maze_config,
     video_name_key,
 )
-from quality_checks import AnalysisQualityWarning, EscapeHoleMatchWarning, MissingVideoWarning
+from quality_checks import (
+    AnalysisQualityWarning, EscapeHoleMatchWarning, MissingMouseCoordinatesWarning, MissingVideoWarning,
+    reject_poor_tracking,
+)
 from reproducibility import ProjectRunReport, input_details, json_snapshot
 from video_orientation import open_upright_capture
 from video_timing import load_video_timing
@@ -985,7 +989,9 @@ def _analysis_state(
         else save_intermediate
     )
     settings = dict(
-        config=config,
+        # Changing one of these does not change the scores.
+        config={key: value for key, value in config.items()
+                if key not in ("annotation_colors", "mouse_escaped_autocheck_fraction")},
         start=start,
         end=end,
         coords=list(coords),
@@ -1270,7 +1276,7 @@ def recognize_maze_and_process(
             warnings.simplefilter("always")
             result = func(*args, **kwargs)
         for item in caught:
-            if issubclass(item.category, EscapeHoleMatchWarning):
+            if issubclass(item.category, (EscapeHoleMatchWarning, MissingMouseCoordinatesWarning)):
                 extra_notes.append(str(item.message))
             warnings.warn(item.message, item.category, stacklevel=3)
         return result
@@ -1318,7 +1324,8 @@ def recognize_maze_and_process(
         num_of_holes=config["num_of_holes"],
     )
     analysis_parameters["escape_box_cluster"] = int(escape_box_cluster)
-    centroids_plane = bm.dlc_to_centroids(
+    centroids_plane = _capture_notes(
+        bm.dlc_to_centroids,
         maze_plane.rectify_keypoints(dlc_df, plane),
         anterior,
         posterior,
@@ -1331,11 +1338,23 @@ def recognize_maze_and_process(
         average_mouse_body_length=config["average_mouse_body_length"],
         body_length_per_second_threshold=config["body_length_per_second_threshold"],
         anatomical_coherence_body_lengths=config.get("anatomical_coherence_body_lengths"),
+        centroid_reconstruction_seconds=config["centroid_reconstruction_seconds"],
+        tracking_gap_warning_seconds=config["tracking_gap_warning_seconds"],
+        tracking_check_fraction=config["tracking_check_fraction"],
         timing=timing,
     )
     centroids_df = maze_plane.centroids_for_export(centroids_plane, plane)
     if save_intermediate:
         write_csv(centroids_df, outputs["centroids"], index=False)
+    reject_poor_tracking(
+        centroids_plane,
+        start_frame,
+        end_frame,
+        timing=timing,
+        max_gap_seconds=config["max_tracking_gap_to_reject"],
+        max_missing_orientation=config["max_missing_orientation"],
+        tracking_check_fraction=config["tracking_check_fraction"],
+    )
 
     merged_plane = bm.merge_and_calculate_distances(
         plane_maze_df,
@@ -1380,6 +1399,7 @@ def recognize_maze_and_process(
         timing=timing,
         return_event_timeline=True,
         trajectory_smoothing_seconds=config.get("trajectory_smoothing_seconds"),
+        tracking_check_fraction=config["tracking_check_fraction"],
     )
     merged_df = maze_plane.table_to_image(merged_plane, image_template, plane)
     merged_df_final = maze_plane.table_to_image(merged_final_plane, image_template, plane)
@@ -1781,6 +1801,7 @@ def annotate_processed_videos(
     if action == "skip":
         return
     config = load_project_config(project_path)
+    annotation_colors(config)  # Refuse an unusable color before rendering anything.
     videos = _project_videos(project_path, video_cfg)
     _warn_missing_videos(videos)
     options = dict(show_live_indices=show_live_indices, hardware=hardware, whimsical=whimsical)
@@ -2037,7 +2058,8 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
     then click **Set Start** and **Set End** and **Done**. Frame numbers
     follow the project's ``frame_rate_mode`` and ``video_fps``, so they match
     the frames used in the analysis. **Mouse entered the escape box** is
-    ticked automatically when the marked trial is shorter than 90% of
+    ticked automatically when the marked trial is shorter than
+    ``mouse_escaped_autocheck_fraction`` (default 0.9) of
     ``max_trial_duration``; correct it when that is wrong. The answer is saved
     in an ``escaped`` column (True/False), which is added the first time it is
     needed.
@@ -2092,6 +2114,7 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
                 escaped=saved_escaped,
                 return_escaped=True,
                 max_trial_duration=config["max_trial_duration"],
+                mouse_escaped_autocheck_fraction=config["mouse_escaped_autocheck_fraction"],
             )
         except LabelingAborted:
             print("Trial start/end labeling aborted; previously saved bounds were kept.")

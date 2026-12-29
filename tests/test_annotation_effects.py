@@ -13,6 +13,8 @@ from annotation_effects import VisitEffects
 from tests.helpers import review_geometry
 from video_encoding import H264Writer
 
+ERROR_COLORS = tuple(annotation.DEFAULT_COLORS[name.lower()] for name in annotation.ERROR_COLUMNS)
+
 
 def timeline(rows):
     return pd.DataFrame(rows, columns=("Frame", *annotation.ERROR_COLUMNS))
@@ -26,13 +28,13 @@ class VisitEffectsTests(unittest.TestCase):
         data["Is_escape_box"] = ((data.Frame >= 4) & (data.Cluster == 1)).astype(int)
         original = events.copy()
         effects = VisitEffects(data, events, annotation._escape_found_frame(data),
-                               {f: (100 + f, 50) for f in range(7)}, {}, annotation.ERROR_COLORS)
+                               {f: (100 + f, 50) for f in range(7)}, {}, ERROR_COLORS)
         image = np.zeros((120, 240, 3), np.uint8)
         with patch("annotation_effects._popup") as pop, patch("annotation_effects._party") as party:
             for f in range(7):
                 effects.draw(image, f, f / 20)
         first = [call.args for call in pop.call_args_list if call.args[3] == 0]
-        self.assertEqual([args[4] for args in first], list(annotation.ERROR_COLORS))
+        self.assertEqual([args[4] for args in first], list(ERROR_COLORS))
         self.assertEqual([tuple(args[1]) for args in first], [(100, 50), (102, 50), (103, 50)])
         self.assertEqual([tuple(c.args[1]) for c in party.call_args_list], [(104, 50)] * 3)
         self.assertEqual(sum(c.args[3] == 0 for c in party.call_args_list), 1)
@@ -41,7 +43,7 @@ class VisitEffectsTests(unittest.TestCase):
     def test_missing_pose_uses_visited_hole_and_expires_in_elapsed_seconds(self):
         data = review_geometry([1])
         events = timeline([(1, 1, 0, 0)])
-        effects = VisitEffects(data, events, None, {}, {}, annotation.ERROR_COLORS)
+        effects = VisitEffects(data, events, None, {}, {}, ERROR_COLORS)
         image = np.zeros((240, 320, 3), np.uint8)
         with patch("annotation_effects._popup") as pop, patch("annotation_effects._party") as party:
             for i, seconds in enumerate((0, .1, 1.2, 1.4, 2)):
@@ -54,7 +56,7 @@ class VisitEffectsTests(unittest.TestCase):
     def test_floating_score_size_at_1080p(self):
         events = timeline([(0, 1, 0, 0), (1, 1, 0, 0)])
         effects = VisitEffects(review_geometry([0, 1]), events, None,
-                               {0: (960, 540)}, {}, annotation.ERROR_COLORS)
+                               {0: (960, 540)}, {}, ERROR_COLORS)
         image = np.zeros((1080, 1920, 3), np.uint8)
         effects.draw(image, 0, 0)
         image.fill(0)
@@ -70,7 +72,7 @@ class VisitEffectsTests(unittest.TestCase):
                 for _ in range(2):
                     events = timeline([(0, 1, 0, 0), (1, 1, 0, 0)])
                     effects = VisitEffects(review_geometry([0, 1]), events, 1,
-                                           {0: anchor, 1: anchor}, {}, annotation.ERROR_COLORS)
+                                           {0: anchor, 1: anchor}, {}, ERROR_COLORS)
                     for f, t in enumerate((0, 1.5, 2., 3.2, 4.)):
                         frame = np.zeros((180, 320, 3), np.uint8)
                         effects.draw(frame, f, t)

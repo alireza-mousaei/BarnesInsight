@@ -509,9 +509,9 @@ distortion, and saves `<video>_maze.json` for `workflow.run_project()`.
 2. **Background Image**: Click **Generate Background** to fit the median of **Samples**
    frames. A stationary mouse may still be visible. The analysis uses this method by default.
 3. **Click `Auto Fit Maze`**: Fits the rim and all holes from scratch. Set **Holes** to your
-   maze's hole count first. If the fit scores below 95, the solver tries further search
-   strategies. The best fit found needs review if it scores below **Min fit score**
-   (default `90`).
+   maze's hole count first. If the fit scores below `auto_fit_target` in the project settings
+   (default `95`), the solver tries further search strategies. The best fit found needs review
+   if it scores below **Min fit score** (default `90`).
 4. **Adjust Global Alignment (if needed)**:
    - Drag **`A–D`** handles to adjust perspective corners, drag **`+`** to move the whole maze,
      or use the **Rotate / Scale / Nudge** buttons.
@@ -606,6 +606,8 @@ class MazeRegistrationWindow(QMainWindow):
         self._cached_fields: Any | None = None
         self._updating_controls = False
         self._fit_on_show = False
+        # The project's Auto Fit target and acceptance checks, which have no control in the window.
+        self._review_options: dict[str, float] = {}
 
         self.play_timer = QTimer(self)
         self.play_timer.timeout.connect(self._on_play_tick)
@@ -956,8 +958,8 @@ class MazeRegistrationWindow(QMainWindow):
         self.spin_min_gof.setValue(core.DEFAULT_MIN_GOODNESS_OF_FIT)
         self.spin_min_gof.setSuffix("%")
         self.spin_min_gof.setToolTip(
-            "Fits scoring below this (0–100%) are flagged for review. Auto Fit always tries to "
-            "reach at least 95%, whatever this is set to."
+            "Fits scoring below this (0–100%) are flagged for review. Auto Fit tries to reach the "
+            "project's auto_fit_target (95% by default), or this value if it is higher."
         )
         form_model.addRow("Min fit score:", self.spin_min_gof)
         model_outer.addLayout(form_model)
@@ -1340,6 +1342,10 @@ class MazeRegistrationWindow(QMainWindow):
                 self.combo_direction.setCurrentIndex(idx_dir)
             self.spin_sensitivity.setValue(opts.sensitivity)
             self.spin_min_gof.setValue(opts.min_goodness_of_fit)
+            self._review_options = {
+                name: getattr(opts, name)
+                for name in ("auto_fit_target", "hole_offset_tolerance", "min_matching_holes_ratio")
+            }
             self.chk_opt_radii.setChecked(opts.optimize_template_radii)
             self.chk_est_ring.setChecked(opts.estimate_ring_radius)
             self.chk_auto_local.setChecked(opts.refine_local)
@@ -1487,6 +1493,7 @@ class MazeRegistrationWindow(QMainWindow):
             estimate_ring_radius=self.chk_est_ring.isChecked(),
             refine_local=self.chk_auto_local.isChecked(),
             min_goodness_of_fit=float(self.spin_min_gof.value()),
+            **self._review_options,
         )
 
     def _sync_controls_from_result(self, result: core.MazeRegistrationResult) -> None:
@@ -2238,7 +2245,7 @@ class MazeRegistrationWindow(QMainWindow):
             local_corrections={},
             initial_ellipse=self.result.initial_ellipse,
             candidates=self.result.candidates,
-            options=self.result.options,
+            options=self._current_options(),
             registration_source=self.result.registration_source,
         )
         self._mark_dirty()
@@ -3095,7 +3102,7 @@ def _review_label(result: core.MazeRegistrationResult) -> str:
     if q.heuristic_score < result.options.min_goodness_of_fit:
         return "Below Threshold"
     offset = q.hole_center_normalized_error
-    if offset is not None and offset > core.MAX_ACCEPTED_HOLE_OFFSET:
+    if offset is not None and offset > result.options.hole_offset_tolerance:
         return "Holes Offset"
     return "Holes Unmatched"
 

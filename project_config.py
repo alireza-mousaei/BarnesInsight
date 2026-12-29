@@ -175,6 +175,13 @@ def probability(value, name: str) -> float:
     return value
 
 
+def fit_score(value, name: str) -> float:
+    """A maze fit score, from 0 to 100."""
+    if isinstance(value, bool) or not math.isfinite(float(value)) or not 0.0 <= float(value) <= 100.0:
+        raise ValueError(f"{name} must be between 0 and 100")
+    return float(value)
+
+
 def nonnegative_int(value, name: str) -> int:
     try:
         number = float(value)
@@ -230,10 +237,13 @@ def validate_maze_config(config):
         orient = reg["initial_orientation_deg"]
         if isinstance(orient, bool) or not math.isfinite(float(orient)):
             raise ValueError("maze_registration.initial_orientation_deg must be a finite number")
-    if reg.get("min_goodness_of_fit") is not None:
-        gof = reg["min_goodness_of_fit"]
-        if isinstance(gof, bool) or not math.isfinite(float(gof)) or not (0.0 <= float(gof) <= 100.0):
-            raise ValueError("maze_registration.min_goodness_of_fit must be between 0 and 100")
+    for key in ("min_goodness_of_fit", "auto_fit_target"):
+        if reg.get(key) is not None:
+            fit_score(reg[key], f"maze_registration.{key}")
+    if reg.get("hole_offset_tolerance") is not None:
+        positive_float(reg["hole_offset_tolerance"], "maze_registration.hole_offset_tolerance")
+    if reg.get("min_matching_holes_ratio") is not None:
+        probability(reg["min_matching_holes_ratio"], "maze_registration.min_matching_holes_ratio")
     direction = reg.get("numbering_direction", "clockwise")
     if direction not in ("clockwise", "counterclockwise"):
         raise ValueError("maze_registration.numbering_direction must be 'clockwise' or 'counterclockwise'")
@@ -253,8 +263,16 @@ def validate_analysis_config(config):
     buffer = float(config["maze_buffer_zone"])
     if not math.isfinite(buffer) or buffer <= -1:
         raise ValueError("maze_buffer_zone must be finite and greater than -1")
-    for key in ("smoothing_window_seconds", "min_visit_seconds", "max_gap_seconds"):
+    for key in ("smoothing_window_seconds", "min_visit_seconds", "max_gap_seconds",
+                "centroid_reconstruction_seconds"):
         nonnegative_float(config[key], key)
+    validate_check_fraction(config["tracking_check_fraction"])
+    if config["tracking_gap_warning_seconds"] is not None:
+        nonnegative_float(config["tracking_gap_warning_seconds"], "tracking_gap_warning_seconds")
+    if config["max_tracking_gap_to_reject"] is not None:
+        positive_float(config["max_tracking_gap_to_reject"], "max_tracking_gap_to_reject")
+    if config["max_missing_orientation"] is not None:
+        probability(config["max_missing_orientation"], "max_missing_orientation")
     if config.get("trajectory_smoothing_seconds") is not None:
         nonnegative_float(config["trajectory_smoothing_seconds"], "trajectory_smoothing_seconds")
     angle, hotspot = float(config["critical_angle"]), float(config["hotspot_radius"])
@@ -283,6 +301,28 @@ def validate_keypoint_weighting(value):
     if value not in KEYPOINT_WEIGHTINGS:
         raise ValueError("keypoint_weighting must be 'double_sigmoid' or 'linear'")
     return value
+
+
+def validate_check_fraction(value) -> float:
+    fraction = probability(value, "tracking_check_fraction")
+    if not fraction:
+        raise ValueError("tracking_check_fraction must be greater than 0")
+    return fraction
+
+
+def annotation_colors(config=None) -> dict[str, tuple[int, int, int]]:
+    """The annotated-video colors as (red, green, blue), with the defaults for any left out."""
+    colors = dict(load_default_config()["annotation_colors"])
+    chosen = (config or {}).get("annotation_colors")
+    if chosen is not None and not isinstance(chosen, dict):
+        raise ValueError("annotation_colors must be a mapping of settings")
+    colors.update({name: value for name, value in (chosen or {}).items() if name in colors})
+    for name, value in colors.items():
+        if (not isinstance(value, (list, tuple)) or len(value) != 3
+                or any(type(part) is not int or not 0 <= part <= 255 for part in value)):
+            raise ValueError(f"annotation_colors.{name} must be [red, green, blue], each a whole number "
+                             f"from 0 to 255, not {value!r}")
+    return {name: tuple(value) for name, value in colors.items()}
 
 
 def trial_end_frame(start_frame, end_frame, fps=None, max_trial_duration=None, *, timing=None) -> int:

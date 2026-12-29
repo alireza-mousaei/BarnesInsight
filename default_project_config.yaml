@@ -15,6 +15,9 @@ frame_rate_mode: variable
 video_fps: 30                         # Frames/second; used only in constant mode.
 max_trial_duration: 180               # Maximum analyzed trial length, in seconds.
 physical_maze_diameter: null          # Physical outer maze diameter in cm; converts maze-plane distances to cm (null stays in px).
+# When marking trials, tick "Mouse entered the escape box" automatically if the trial is shorter
+# than this fraction of max_trial_duration (0 never ticks it). The user can always change it.
+mouse_escaped_autocheck_fraction: 0.9
 
 # DLC hard filters run before centroid weighting. Rejected points receive no weight.
 dlc_confidence_cutoff: 0.20           # Reject likelihoods below this value; boundary included.
@@ -32,6 +35,23 @@ anatomical_coherence_body_lengths: 1.5
 #     w(p) = (f(p) - f(0)) / (f(1) - f(0)); w(p) = 0 below p = 0.20.
 #   linear: w(p) = p. Only dlc_confidence_cutoff excludes uncertain points.
 keypoint_weighting: double_sigmoid
+# If only one centroid is missing, rebuild it from the other one, using the body direction and
+# length of the nearest frame with both, at most this many seconds away (0 disables).
+centroid_reconstruction_seconds: 2
+
+# Tracking quality checks, made after missing centroids are rebuilt.
+# Middle part of the trial that they look at: 0.95 skips the first and last 2.5% of its frames,
+# when the mouse is often out of view; 1 checks the whole trial.
+tracking_check_fraction: 0.95
+# Warn, and add a note to the results, if both centroids are missing for longer than this many
+# seconds in a row (null never warns).
+tracking_gap_warning_seconds: 2
+# Refuse to score the trial if both centroids are missing for longer than this many seconds in a
+# row (null never refuses). The other videos are still scored.
+max_tracking_gap_to_reject: null
+# Refuse to score the trial if more than this fraction of the checked frames (0 to 1) lacks one or
+# both centroids, so the mouse's orientation is unknown (null never refuses).
+max_missing_orientation: null
 
 # Save per-frame centroids CSV as well as the always-saved merged/indices/timeline CSVs.
 save_all_generated_dataframes: false
@@ -59,8 +79,25 @@ maze_registration:
   optimize_template_radii: false      # Refine ring_radius and hole_radius during global fit.
   estimate_ring_radius: true          # Read ring_radius from each video (holes refit, then rim); false keeps ring_radius fixed.
   refine_local: true                 # Fit local 5-DOF ellipses to each hole after global fit (compensates for lens distortion).
-  min_goodness_of_fit: 90.0           # Fits scoring below this (0-100) need review. Auto Fit always tries to reach at least 95.
+  min_goodness_of_fit: 90.0           # Fits scoring below this (0-100) need review.
+  auto_fit_target: 95.0               # Auto Fit keeps searching until it scores this (or min_goodness_of_fit, if higher).
+  hole_offset_tolerance: 0.20         # Fits whose median hole offset is above this need review, in hole radii.
+  min_matching_holes_ratio: 0.60      # Fits need review if fewer than this fraction of the holes match a detected hole.
   numbering_direction: clockwise      # Hole numbering direction: clockwise or counterclockwise.
+
+# Colors in annotated videos, as [red, green, blue] from 0 to 255. They don't affect the results.
+annotation_colors:
+  maze_outline: [0, 176, 200]         # Outer edge of the maze.
+  escape_hole: [8, 103, 0]            # Escape hole, while the mouse is not visiting it.
+  active_hole: [20, 255, 0]           # Any hole that the mouse is visiting now.
+  unexplored_hole: [226, 202, 0]      # Other holes, before their first visit.
+  explored_hole: [113, 113, 113]      # Other holes, after a visit.
+  anterior_centroid: [0, 255, 198]    # Front of the mouse.
+  posterior_centroid: [236, 0, 255]   # Back of the mouse.
+  reference_error: [250, 249, 239]    # Reference errors on the scoreboard, and their +1 markers.
+  working_error: [255, 91, 111]       # Working errors, same places.
+  repetitive_error: [255, 160, 45]    # Repetitive errors, same places.
+  escape_found: [89, 236, 202]        # "Escape hole found!" on the scoreboard.
 
 # Empty lists use the built-in anterior/posterior bodypart groups.
 anterior_bodyparts: []

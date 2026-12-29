@@ -180,7 +180,7 @@ class ExclusiveVisitTests(unittest.TestCase):
         self.assertEqual([metrics[name] for name in ERRORS], [1, 0, 0])
         self.assertEqual(annotation._escape_found_frame(cleaned), 2)
         active = cleaned.loc[cleaned.Frame == 2]
-        self.assertEqual(sum(annotation._annotation_color(row) == annotation.ACTIVE_HOLE_COLOR
+        self.assertEqual(sum(annotation._annotation_color(row) == annotation.DEFAULT_COLORS["active_hole"]
                              for _, row in active.iterrows()), 1)
         self.assertEqual(timeline.Reference_error.tolist(), [1] * 4)
 

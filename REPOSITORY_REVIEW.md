@@ -17,11 +17,12 @@ filter.
 
 What exists: trials without any usable centroid pair are refused; `Notes`
 reports the share of frames in the middle 95% of the trial with a centroid pair
-after reconstruction; and a warning flags gaps of more than 2 s with both centroids missing in the
-middle 90% of a trial. Many short gaps, one-centroid gaps and the share of
-reconstructed positions still need an agreed quality-control rule (observed
-versus reconstructed coverage, uncertain visits, and inclusion criteria for
-distance and speed).
+after reconstruction; and a warning, also saved in `Notes`, flags gaps of more
+than 2 s with both centroids missing in that part. Projects can refuse trials
+with `max_tracking_gap_to_reject` and `max_missing_orientation`, but both are off
+by default because no limits have been validated. Reconstructed positions count
+as tracked in all of these, so their share still needs an agreed quality-control
+rule, as do uncertain visits and the inclusion criteria for distance and speed.
 
 ### Escape entry is the observer's judgement
 
@@ -31,7 +32,7 @@ detected from tracking: a mouse waiting at the hole and one that has just gone
 in look almost the same. It is recorded by the person marking the trial, with
 the **Mouse entered the escape box** checkbox, and reported as `Escaped`. The
 checkbox is ticked automatically when the marked trial is shorter than 90% of
-`max_trial_duration`. That is a guess from the trial's length, so confirm it:
+`max_trial_duration` (`mouse_escaped_autocheck_fraction`). That is a guess from the trial's length, so confirm it:
 untick it for a trial that ended early without entry.
 
 > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box

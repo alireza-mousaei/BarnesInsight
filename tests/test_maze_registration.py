@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import maze_registration as gui
 import maze_registration_core as core
+from project_config import load_default_config
 from tests.helpers import make_video, wait_for_gui
 
 
@@ -358,6 +359,15 @@ class MazeRegistrationCoreTests(unittest.TestCase):
         )
         # The search aims for 95 although a score of 90 is enough to be accepted.
         self.assertTrue(any("< 95.0;" in text for text in messages), messages)
+        # A lower target ends the search as soon as it is met, but never below the threshold.
+        for target, threshold, searches in ((50.0, 50.0, False), (50.0, 93.0, True)):
+            texts = []
+            core.auto_register_maze(
+                img, cfg, core.RegistrationOptions(
+                    sensitivity=1.1, auto_fit_target=target, min_goodness_of_fit=threshold),
+                progress=lambda _pct, text: texts.append(text),
+            )
+            self.assertEqual(any(f"< {threshold};" in text for text in texts), searches, texts)
         self.assertEqual(res.options.min_goodness_of_fit, 90.0)
         self.assertIsNotNone(res.quality)
         self.assertFalse(res.quality.accepted)
@@ -382,10 +392,16 @@ class MazeRegistrationCoreTests(unittest.TestCase):
             min_goodness_of_fit=60.0,
         )
         self.assertGreaterEqual(rep_relaxed.heuristic_score, 60.0)
-        self.assertLess(rep_relaxed.matched_candidate_count, core.MIN_MATCHED_HOLE_FRACTION * cfg.num_holes)
+        self.assertLess(rep_relaxed.matched_candidate_count, core.DEFAULT_MIN_MATCHING_HOLES_RATIO * cfg.num_holes)
         self.assertFalse(rep_relaxed.accepted)
         self.assertEqual(rep_relaxed.status, "below_threshold_needs_review")
         self.assertTrue(any("match a detected hole" in note for note in rep_relaxed.notes), rep_relaxed.notes)
+        # Unless the project accepts fewer matches.
+        lenient = core.build_registration_from_homography(
+            res.homography_norm_to_image, res.template, image=img, candidates=res.candidates,
+            options=core.RegistrationOptions(sensitivity=1.1, min_goodness_of_fit=60.0, min_matching_holes_ratio=0.3),
+        )
+        self.assertTrue(lenient.quality.accepted, lenient.quality.notes)
 
     def test_adaptive_escalation_recovers_with_distracting_outer_rings_and_threshold_roundtrip(self) -> None:
         cfg = core.MazeTemplateConfig(num_holes=40, ring_radius=0.88, hole_radius=0.045)
@@ -783,16 +799,60 @@ class MazeRegistrationCoreTests(unittest.TestCase):
         offset = dataclasses.replace(drawn, ring_radius=0.86 - 0.3 * 0.05)
         q, _ = core.evaluate_registration_quality(img, offset, h_gt, candidates=cands)
         self.assertGreaterEqual(q.heuristic_score, 95.0)
-        self.assertGreater(q.hole_center_normalized_error, core.MAX_ACCEPTED_HOLE_OFFSET)
+        self.assertGreater(q.hole_center_normalized_error, core.DEFAULT_HOLE_OFFSET_TOLERANCE)
         self.assertEqual(q.status, "below_threshold_needs_review")
         self.assertFalse(q.accepted)
         self.assertTrue(any("limit for automatic acceptance" in note for note in q.notes))
 
         near = dataclasses.replace(drawn, ring_radius=0.86 - 0.05 * 0.05)
         q_near, _ = core.evaluate_registration_quality(img, near, h_gt, candidates=cands)
-        self.assertLessEqual(q_near.hole_center_normalized_error, core.MAX_ACCEPTED_HOLE_OFFSET)
+        self.assertLessEqual(q_near.hole_center_normalized_error, core.DEFAULT_HOLE_OFFSET_TOLERANCE)
         self.assertEqual(q_near.status, "good")
         self.assertTrue(q_near.accepted)
+
+    def test_review_settings_come_from_the_project_and_are_saved_with_the_fit(self) -> None:
+        chosen = {"auto_fit_target": 97.0, "hole_offset_tolerance": 0.35, "min_matching_holes_ratio": 0.8}
+
+        def values(options):
+            return {name: getattr(options, name) for name in chosen}
+
+        def options(settings):
+            return core.registration_settings_from_project_config(
+                {"num_of_holes": 20, "maze_registration": settings})[1]
+
+        defaults = {"auto_fit_target": 95.0, "hole_offset_tolerance": 0.2, "min_matching_holes_ratio": 0.6}
+        self.assertEqual({name: load_default_config()["maze_registration"][name] for name in chosen}, defaults)
+        self.assertEqual(values(options({})), defaults)
+        self.assertEqual(values(options(dict.fromkeys(chosen))), defaults)
+        self.assertEqual(values(options(chosen)), chosen)
+
+        # The holes sit 0.3 hole radii beside the detected ones.
+        cfg = core.MazeTemplateConfig(num_holes=20, ring_radius=0.86, hole_radius=0.05)
+        h_gt = _make_homography((720, 540), (360, 270), 200)
+        img = _render_synthetic_maze((720, 540), h_gt, cfg)
+        centers = core.project_homography_points(core.normalized_hole_centers(cfg), h_gt)
+        cands = np.column_stack((centers + [3.0, 0.0], np.full(20, 10.0), np.ones(20)))
+        fits = {tolerance: core.build_registration_from_homography(
+            h_gt, cfg, image=img, candidates=cands,
+            options=core.RegistrationOptions(min_goodness_of_fit=50, hole_offset_tolerance=tolerance),
+        ) for tolerance in (0.2, 0.35)}
+        self.assertAlmostEqual(fits[0.2].quality.hole_center_normalized_error, 0.3, delta=0.02)
+        self.assertFalse(fits[0.2].quality.accepted)
+        self.assertTrue(any("above the 0.2 limit" in note for note in fits[0.2].quality.notes))
+        self.assertTrue(fits[0.35].quality.accepted, fits[0.35].quality.notes)
+        # Renumbering keeps the fit's own limits.
+        self.assertTrue(core.update_result_numbering(fits[0.35], reference_slot=3, image=img).quality.accepted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fit_maze.json"
+            core.save_registration_json(path, core.build_registration_from_homography(
+                h_gt, cfg, image_size=(720, 540), options=options(chosen)))
+            self.assertEqual(values(core.load_registration_json(path).options), chosen)
+            data = json.loads(path.read_text())
+            for name in chosen:  # As saved before these settings existed.
+                del data["algorithm_parameters"][name]
+            path.write_text(json.dumps(data))
+            self.assertEqual(values(core.load_registration_json(path).options), defaults)
 
     def test_fit_status_rules(self) -> None:
         base = dict(
@@ -1671,7 +1731,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 win._approval_decision(result)
                 quality.heuristic_score, quality.hole_center_normalized_error = 97.0, 0.4
                 win._approval_decision(result)
-                quality.hole_center_normalized_error = 0.1
+                result.options.hole_offset_tolerance = 0.45  # Now only the matched holes can be the reason.
                 win._approval_decision(result)
                 quality.accepted, quality.heuristic_score = True, 90.0
                 self.assertTrue(win._approval_decision(result))
@@ -1683,6 +1743,27 @@ class MazeRegistrationGuiTests(unittest.TestCase):
             ])
         finally:
             win.close()
+
+    def test_window_fits_with_the_projects_review_settings(self) -> None:
+        config = load_default_config()
+        config["num_of_holes"] = 20
+        config["maze_registration"].update(
+            auto_fit_target=92.0, hole_offset_tolerance=0.3, min_matching_holes_ratio=0.7)
+        for given, expected in ((config, (92.0, 0.3, 0.7)), (None, (95.0, 0.2, 0.6))):
+            win = gui.MazeRegistrationWindow(config=given)
+            try:
+                options = win._current_options()
+                self.assertEqual(
+                    (options.auto_fit_target, options.hole_offset_tolerance, options.min_matching_holes_ratio),
+                    expected)
+                # Editing a fit saved with other limits applies the project's.
+                win.result = core.build_registration_from_homography(
+                    _make_homography(), core.MazeTemplateConfig(num_holes=20), image_size=(720, 540),
+                    options=core.RegistrationOptions(hole_offset_tolerance=0.5))
+                win.clear_local_corrections()
+                self.assertEqual(win.result.options.hole_offset_tolerance, expected[1])
+            finally:
+                win.close()
 
     def test_closing_asks_to_save_or_discard_unsaved_edits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

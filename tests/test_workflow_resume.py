@@ -14,6 +14,7 @@ import maze_registration_core as reg_core
 import workflow
 from workflow_results import read_indices
 from workflow_state import existing_action, read_record
+from quality_checks import MissingMouseCoordinatesWarning
 from tests.helpers import synthetic_project
 
 
@@ -387,6 +388,115 @@ class ResumeTests(unittest.TestCase):
         self.assertFalse(replaced.loc[0, "reviewed"])
         self.assertTrue(any(p.read_bytes() == reviewed for p in backup_dir.glob("trial_maze.*.bak.json")))
         self.assertEqual(list(self.root.glob("*.bak.json")), [])
+
+    def two_videos(self, **settings):
+        """trial.avi, tracked throughout, and lost.avi, without tracking for 0.7 s of its 1.55 s."""
+        _, config = synthetic_project(self.root)
+        table = pd.read_csv(self.root / workflow.VIDEO_CONFIG_FILE)
+        for name in ("trial.avi", "trial_maze.json", "trial_DLC.csv"):
+            shutil.copy(self.root / name, self.root / name.replace("trial", "lost"))
+        poses = pd.read_csv(self.root / "lost_DLC.csv", header=[0, 1, 2], index_col=0)
+        poses.loc[12:25, [c for c in poses.columns if c[2] == "likelihood"]] = 0
+        poses.to_csv(self.root / "lost_DLC.csv")
+        lost = table.assign(video=str(self.root / "lost.avi"), dlc_file=str(self.root / "lost_DLC.csv"))
+        pd.concat([lost, table]).to_csv(self.root / workflow.VIDEO_CONFIG_FILE, index=False)
+        workflow.save_project_config(self.root, config | settings)
+        return config
+
+    def rows(self, on_existing="resume"):
+        workflow.run_project(self.root, on_existing=on_existing)
+        return pd.read_csv(self.root / "all_indices.csv", index_col="file_name")
+
+    def test_tracking_limits_refuse_a_trial_and_score_the_others(self):
+        config = self.two_videos()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", MissingMouseCoordinatesWarning)
+            rows = self.rows()  # No limits by default, and the gap is shorter than the 2 s for a warning.
+        self.assertTrue(rows.Reference_error.notna().all())
+        self.assertIn("17/31 frames", rows.loc["lost.avi", "Notes"])
+
+        workflow.save_project_config(self.root, config | {"tracking_gap_warning_seconds": .5})
+        with self.assertWarnsRegex(MissingMouseCoordinatesWarning, "longer than 0.5 seconds"):
+            rows = self.rows()
+        self.assertIn("unknown for longer than 0.5 seconds in 1 interval(s)", rows.loc["lost.avi", "Notes"])
+        self.assertNotIn("unknown", rows.loc["trial.avi", "Notes"])
+        self.assertTrue(rows.Reference_error.notna().all())
+
+        for setting, value, reason in (("max_tracking_gap_to_reject", .6, "missing for 0.70 s in frames 12–25"),
+                                       ("max_missing_orientation", .4, "14 of 31 frames (45.2%)")):
+            with self.subTest(setting=setting):
+                workflow.save_project_config(self.root, config | {setting: value})
+                rows = self.rows()
+                self.assertIn("TrackingRejected", rows.loc["lost.avi", "Notes"])
+                self.assertIn(reason, rows.loc["lost.avi", "Notes"])
+                self.assertTrue(pd.isna(rows.loc["lost.avi", "Reference_error"]))
+                self.assertTrue(pd.notna(rows.loc["trial.avi", "Reference_error"]))
+                report = json.loads(max((self.root / "run_reports").glob("run_*.json")).read_text())
+                self.assertEqual([video["status"] for video in report["videos"]], ["failed", "completed"])
+                self.assertIn(reason, json.dumps(report["videos"][0]["error"], ensure_ascii=False))
+                # Scores from before the limit stay on disk but are not pooled.
+                self.assertTrue((self.root / "lost_indices.csv").exists())
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    pooled = workflow.compile_indices_csv(self.root, output_path=self.root / "pooled.csv",
+                                                          on_existing="overwrite")
+                self.assertEqual(pooled.file_name.tolist(), ["trial.avi"])
+        workflow.save_project_config(self.root, config | {"max_tracking_gap_to_reject": .75,
+                                                          "max_missing_orientation": .5})
+        self.assertTrue(self.rows().Reference_error.notna().all())
+
+    def test_tracking_settings_reach_the_scoring_of_a_project(self):
+        import barnes_maze
+
+        config = self.two_videos()
+        chosen = {"centroid_reconstruction_seconds": .3, "tracking_gap_warning_seconds": 7,
+                  "tracking_check_fraction": .8, "max_tracking_gap_to_reject": 9, "max_missing_orientation": .9}
+        workflow.save_project_config(self.root, config | chosen)
+        with patch.object(barnes_maze, "dlc_to_centroids", wraps=barnes_maze.dlc_to_centroids) as centroids, \
+             patch.object(barnes_maze, "calculate_indices", wraps=barnes_maze.calculate_indices) as indices, \
+             patch.object(workflow, "reject_poor_tracking", wraps=workflow.reject_poor_tracking) as reject:
+            self.rows()
+        used = {name: centroids.call_args.kwargs[name] for name in list(chosen)[:3]}
+        self.assertEqual(used, {name: chosen[name] for name in list(chosen)[:3]})
+        self.assertEqual(indices.call_args.kwargs["tracking_check_fraction"], .8)
+        self.assertEqual({name: value for name, value in reject.call_args.kwargs.items() if name != "timing"},
+                         {"max_gap_seconds": 9, "max_missing_orientation": .9, "tracking_check_fraction": .8})
+
+    def test_settings_that_do_not_change_scores_do_not_rescore(self):
+        _, config = synthetic_project(self.root)
+        self.rows()
+        for settings, rescored in (({"annotation_colors": {"escape_hole": [0, 0, 255]}}, False),
+                                   ({"mouse_escaped_autocheck_fraction": .5}, False),
+                                   ({"tracking_check_fraction": 1}, True),
+                                   ({"centroid_reconstruction_seconds": 1}, True)):
+            with self.subTest(settings=settings):
+                workflow.save_project_config(self.root, config | settings)
+                with patch.object(workflow, "recognize_maze_and_process",
+                                  wraps=workflow.recognize_maze_and_process) as score:
+                    self.rows()
+                self.assertEqual(score.called, rescored)
+                workflow.save_project_config(self.root, config)
+                self.rows()
+
+    def test_new_colors_render_the_review_video_again_and_unusable_ones_stop_first(self):
+        (self.root / "trial.avi").touch()
+        workflow.create_video_config(self.root)
+        (self.root / "trial_merged.csv").write_text("geometry")
+
+        def render(video, merged, output, **options):
+            Path(output).write_bytes(b"review")
+            return output
+
+        with patch("annotate_video.annotate_video_with_csv", side_effect=render) as export:
+            for color, calls in (([1, 2, 3], 1), ([1, 2, 3], 1), ([1, 2, 4], 2)):
+                workflow.save_project_config(self.root, {"annotation_colors": {"active_hole": color}})
+                workflow.annotate_processed_videos(self.root, show_live_indices=False, on_existing="resume")
+                self.assertEqual(export.call_count, calls)
+            self.assertEqual(export.call_args.kwargs["config"]["annotation_colors"]["active_hole"], [1, 2, 4])
+            workflow.save_project_config(self.root, {"annotation_colors": {"active_hole": "green"}})
+            with self.assertRaisesRegex(ValueError, "annotation_colors.active_hole"):
+                workflow.annotate_processed_videos(self.root, show_live_indices=False, on_existing="resume")
+            self.assertEqual(export.call_count, 2)
 
     def test_annotation_resume_uses_completion_and_retries_changed_inputs(self):
         (self.root / "trial.avi").touch()

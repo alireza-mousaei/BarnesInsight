@@ -6,7 +6,7 @@ from pathlib import Path
 
 import workflow
 from frame_preview import FramePreviewWorker, can_preview
-from project_config import LabelingAborted, positive_float
+from project_config import LabelingAborted, positive_float, probability
 from video_timing import VideoTiming, load_video_timing
 
 # Some Linux systems require additional configuration to initialise the
@@ -36,11 +36,6 @@ from PyQt6.QtGui import QImage, QPixmap
 # GLX" on certain Linux setups.
 if sys.platform.startswith("linux") and QApplication.instance() is None:
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL, True)
-
-
-# A trial marked shorter than this fraction of max_trial_duration most likely
-# ended because the mouse went in, so the escape checkbox is ticked for it.
-EARLY_END_FRACTION = 0.9
 
 
 def _rgb_to_qimage(rgb):
@@ -104,7 +99,7 @@ class VideoPlayer(QDialog):
         self._max_trial_duration_override = max_trial_duration
         settings = self._configured_settings(video_path)
         self.frame_rate = positive_float(settings["video_fps"], "video_fps")
-        self.max_trial_duration = positive_float(settings["max_trial_duration"], "max_trial_duration")
+        self._read_settings(settings)
         self.timing = VideoTiming(fps=self.frame_rate)
         self._timing_ready = True
         self._timing_generation = 0
@@ -138,6 +133,10 @@ class VideoPlayer(QDialog):
         if self._max_trial_duration_override is not None:
             config["max_trial_duration"] = self._max_trial_duration_override
         return config
+
+    def _read_settings(self, settings):
+        """Take what this window needs from the settings of the video being opened."""
+        self.max_trial_duration = positive_float(settings["max_trial_duration"], "max_trial_duration")
 
     def frame_at_position(self, milliseconds):
         if not self._timing_ready:
@@ -344,7 +343,7 @@ class VideoPlayer(QDialog):
             settings = self._configured_settings(file_path)
             self._timing_generation += 1
             self.frame_rate = positive_float(settings["video_fps"], "video_fps")
-            self.max_trial_duration = positive_float(settings["max_trial_duration"], "max_trial_duration")
+            self._read_settings(settings)
             self.timing = VideoTiming(fps=self.frame_rate)
             self.video_path = file_path
             self._start_frame_preview(file_path)
@@ -519,11 +518,21 @@ class VideoMarker(VideoPlayer):
     """Mark the first and last frame of a trial, and whether the mouse escaped."""
 
     def __init__(self, video_path=None, frame_rate=None, frame_rate_mode=None, escaped=None,
-                 max_trial_duration=None):
+                 max_trial_duration=None, mouse_escaped_autocheck_fraction=None):
         # Initial state of the escape checkbox; not recorded yet means unticked.
         self._initial_escaped = bool(escaped)
+        self._autocheck_fraction_override = mouse_escaped_autocheck_fraction
         self.escaped = None
         super().__init__(video_path, frame_rate, frame_rate_mode, max_trial_duration)
+
+    def _read_settings(self, settings):
+        super()._read_settings(settings)
+        name = "mouse_escaped_autocheck_fraction"
+        # A trial marked shorter than this fraction of max_trial_duration most likely
+        # ended because the mouse went in, so the escape checkbox is ticked for it.
+        self.autocheck_fraction = probability(
+            settings[name] if self._autocheck_fraction_override is None else self._autocheck_fraction_override,
+            name)
 
     def initUI(self):
         layout = QVBoxLayout()
@@ -549,12 +558,6 @@ class VideoMarker(VideoPlayer):
         layout.addWidget(self.previewNote)
 
         self.escapedCheckBox = QCheckBox("Mouse entered the escape box")
-        self.escapedCheckBox.setToolTip(
-            "Ticked automatically when the marked trial is shorter than "
-            f"{EARLY_END_FRACTION:.0%} of max_trial_duration. Untick it if the trial ended early "
-            "without the mouse going in; tick it if the mouse went in later than that. Saved as "
-            "'escaped' in video_config.csv."
-        )
         # clicked reports the user's own changes only, not setChecked().
         self.escapedCheckBox.clicked.connect(self._escaped_checkbox_clicked)
         self._reset_escaped_checkbox()
@@ -636,6 +639,12 @@ class VideoMarker(VideoPlayer):
         self._escaped_set_by_user = False
         self._escaped_set_automatically = False
         self.escapedCheckBox.setChecked(self._initial_escaped)
+        self.escapedCheckBox.setToolTip((
+            "Ticked automatically when the marked trial is shorter than "
+            f"{100 * self.autocheck_fraction:g}% of max_trial_duration. Untick it if the trial ended early "
+            "without the mouse going in; tick it if the mouse went in later than that."
+            if self.autocheck_fraction else "Tick it if the mouse went in."
+        ) + " Saved as 'escaped' in video_config.csv.")
 
     def _escaped_checkbox_clicked(self):
         self._escaped_set_by_user = True
@@ -651,7 +660,7 @@ class VideoMarker(VideoPlayer):
         if self.end_frame < self.start_frame:
             return
         elapsed = self.timing.elapsed(self.start_frame, self.end_frame)
-        ended_early = elapsed < EARLY_END_FRACTION * self.max_trial_duration
+        ended_early = elapsed < self.autocheck_fraction * self.max_trial_duration
         if ended_early and not self.escapedCheckBox.isChecked():
             self.escapedCheckBox.setChecked(True)
             self._escaped_set_automatically = True
@@ -672,7 +681,8 @@ class VideoMarker(VideoPlayer):
 
 
 def mark_video_frames(video_path=None, frame_rate=None, frame_rate_mode=None, *,
-                      escaped=None, return_escaped=False, max_trial_duration=None):
+                      escaped=None, return_escaped=False, max_trial_duration=None,
+                      mouse_escaped_autocheck_fraction=None):
     """Open the trial-marking player and return the chosen ``(start, end)`` frames.
 
     Parameters
@@ -686,14 +696,14 @@ def mark_video_frames(video_path=None, frame_rate=None, frame_rate_mode=None, *,
     escaped:
         Initial state of the **Mouse entered the escape box** checkbox.
         ``None`` (not recorded) starts it unticked. It is ticked automatically
-        when the marked trial is shorter than 90% of ``max_trial_duration``;
-        once the user clicks it, their choice is kept.
+        when the marked trial is shorter than ``mouse_escaped_autocheck_fraction``
+        (default 0.9) of ``max_trial_duration``; once the user clicks it, their
+        choice is kept.
     return_escaped:
         Also return the checkbox state.
-    max_trial_duration:
-        Override the default ``max_trial_duration`` setting (seconds), used
-        for the automatic tick. ``workflow.mark_start_end`` passes the
-        project's value.
+    max_trial_duration, mouse_escaped_autocheck_fraction:
+        Override these two settings (the first in seconds), used for the
+        automatic tick. ``workflow.mark_start_end`` passes the project's values.
 
     Returns
     -------
@@ -713,7 +723,8 @@ def mark_video_frames(video_path=None, frame_rate=None, frame_rate_mode=None, *,
         app.setQuitOnLastWindowClosed(False)
     window = VideoMarker(video_path=video_path, frame_rate=frame_rate,
                          frame_rate_mode=frame_rate_mode, escaped=escaped,
-                         max_trial_duration=max_trial_duration)
+                         max_trial_duration=max_trial_duration,
+                         mouse_escaped_autocheck_fraction=mouse_escaped_autocheck_fraction)
     window.setModal(True)
     window.exec()
     if window.aborted:

@@ -127,7 +127,7 @@ def make_video(path, frames=8):
     writer.release()
 
 
-def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, color_fn=None):
+def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, color_fn=None, config=None):
     """Render through the real annotation loop while capturing frames and scores."""
     import annotate_video as annotation
     from video_timing import VideoTiming
@@ -138,10 +138,10 @@ def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, co
     writer.write.side_effect = lambda frame, seconds: images.append(frame.copy())
     draw = annotation._draw_live_indices
 
-    def record(frame, values, escape_found=False):
+    def record(frame, values, escape_found=False, colors=annotation.DEFAULT_COLORS):
         counts.append(np.asarray(values).tolist())
         statuses.append(escape_found)
-        draw(frame, values, escape_found=escape_found)
+        draw(frame, values, escape_found=escape_found, colors=colors)
 
     with patch.object(annotation, '_load_video', return_value=(container, stream, 640, 480, 20, frame_count)), \
          patch.object(annotation, 'decoded_frames', return_value=iter(frames)), \
@@ -151,5 +151,5 @@ def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, co
          patch.object(annotation, '_draw_live_indices', side_effect=record):
         annotation._annotate_video('input.avi', data, 'output.mp4',
                                    color_fn or annotation._annotation_color,
-                                   lambda row: None, '_test', event_timeline=timeline)
+                                   lambda row: None, '_test', event_timeline=timeline, config=config)
     return images, counts, statuses

@@ -15,7 +15,7 @@ the maze, and R(phi) captures in-plane rotation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import json
 import math
@@ -31,10 +31,12 @@ from maze_geometry import circle_outline, projected_circle
 from output_files import atomic_output
 from project_config import (
     NUM_HOLES_RANGE,
+    fit_score,
     get_toolkit_version,
     hole_count,
     nonnegative_int,
     positive_float,
+    probability,
     validate_template_radii,
 )
 from video_orientation import clockwise_rotation, open_upright_capture
@@ -48,19 +50,22 @@ BETA_MAX = 0.90
 DEFAULT_MIN_GOODNESS_OF_FIT = 90.0
 # Auto Fit keeps searching for a better fit until it reaches this score. Most good
 # fits score about 98; the lower threshold above only decides which fits need review.
-AUTO_FIT_TARGET_SCORE = 95.0
+# Projects can set this and the next two values too.
+DEFAULT_AUTO_FIT_TARGET = 95.0
 # Marks a quality report made without looking at the video, so its score says nothing.
 UNSCORED_NOTE = "Geometry validated without image evidence evaluation."
 # Fits whose median hole-centre offset from the detected holes exceeds this many
 # hole radii need review whatever their score. On 236 real frames correct fits
 # stayed at or below 0.15 and fits with holes visibly beside the real ones were
 # at 0.26 or above.
-MAX_ACCEPTED_HOLE_OFFSET = 0.20
+DEFAULT_HOLE_OFFSET_TOLERANCE = 0.20
 # Fits where fewer than this share of the template holes match a detected hole need
 # review whatever their score. A template with twice the maze's holes matches at most
 # half; correct fits matched at least 92.5% on those 236 frames and 62.5% on the
 # hardest synthetic test maze (low contrast, hollow holes).
-MIN_MATCHED_HOLE_FRACTION = 0.60
+DEFAULT_MIN_MATCHING_HOLES_RATIO = 0.60
+# Stage E refits the maze only if this share of the template holes agrees on one fit.
+RING_REFIT_MIN_HOLE_FRACTION = 0.60
 # Stage E reads each video's own ring radius (hole-centre radius / rim radius) from
 # where the rim lies around the holes. Mazes differ: 0.884, 0.870 and 0.871 were
 # measured on three setups. The estimate is used only within this distance of the
@@ -140,6 +145,9 @@ class RegistrationOptions:
     refine_local: bool = False
     local_max_offset_ratio: float = 0.65
     min_goodness_of_fit: float = DEFAULT_MIN_GOODNESS_OF_FIT
+    auto_fit_target: float = DEFAULT_AUTO_FIT_TARGET
+    hole_offset_tolerance: float = DEFAULT_HOLE_OFFSET_TOLERANCE
+    min_matching_holes_ratio: float = DEFAULT_MIN_MATCHING_HOLES_RATIO
 
     def __post_init__(self) -> None:
         self.validate()
@@ -169,6 +177,9 @@ class RegistrationOptions:
         if not math.isfinite(gof) or not 0.0 <= gof <= 100.0:
             raise ValueError("min_goodness_of_fit must lie in [0.0, 100.0]")
         self.min_goodness_of_fit = gof
+        self.auto_fit_target = fit_score(self.auto_fit_target, "auto_fit_target")
+        self.hole_offset_tolerance = positive_float(self.hole_offset_tolerance, "hole_offset_tolerance")
+        self.min_matching_holes_ratio = probability(self.min_matching_holes_ratio, "min_matching_holes_ratio")
         if not isinstance(self.estimate_ring_radius, (bool, np.bool_)):
             raise ValueError("estimate_ring_radius must be True or False")
         self.estimate_ring_radius = bool(self.estimate_ring_radius)
@@ -2640,6 +2651,8 @@ def refine_holes_locally(
         initial_ellipse=result.initial_ellipse,
         sensitivity=result.options.sensitivity,
         min_goodness_of_fit=result.options.min_goodness_of_fit,
+        hole_offset_tolerance=result.options.hole_offset_tolerance,
+        min_matching_holes_ratio=result.options.min_matching_holes_ratio,
     )
     return MazeRegistrationResult(
         template=cfg,
@@ -2672,6 +2685,8 @@ def evaluate_registration_quality(
     fields: RegistrationFields | None = None,
     sensitivity: float = 1.0,
     min_goodness_of_fit: float = DEFAULT_MIN_GOODNESS_OF_FIT,
+    hole_offset_tolerance: float = DEFAULT_HOLE_OFFSET_TOLERANCE,
+    min_matching_holes_ratio: float = DEFAULT_MIN_MATCHING_HOLES_RATIO,
 ) -> tuple[RegistrationQualityReport, list[tuple[int, int]]]:
     """Compute measured boundary/hole errors separately from heuristic confidence & acceptance."""
     valid, valid_err = validate_disk_homography(homography_norm_to_image)
@@ -2915,6 +2930,8 @@ def evaluate_registration_quality(
         ),
         heuristic_score=heuristic_score,
         min_goodness_of_fit=min_gof,
+        hole_offset_tolerance=hole_offset_tolerance,
+        min_matching_holes_ratio=min_matching_holes_ratio,
         hole_offset_norm=h_med_norm,
         hole_offset_px=h_med_px,
         matched_count=matched_count if candidates is not None else None,
@@ -3009,6 +3026,8 @@ def build_registration_from_homography(
         fields=fields,
         sensitivity=opts.sensitivity,
         min_goodness_of_fit=opts.min_goodness_of_fit,
+        hole_offset_tolerance=opts.hole_offset_tolerance,
+        min_matching_holes_ratio=opts.min_matching_holes_ratio,
     )
     return MazeRegistrationResult(
         template=config,
@@ -3054,6 +3073,8 @@ def update_result_numbering(
         initial_ellipse=result.initial_ellipse,
         sensitivity=result.options.sensitivity,
         min_goodness_of_fit=result.options.min_goodness_of_fit,
+        hole_offset_tolerance=result.options.hole_offset_tolerance,
+        min_matching_holes_ratio=result.options.min_matching_holes_ratio,
     )
     return MazeRegistrationResult(
         template=new_cfg,
@@ -3082,6 +3103,8 @@ def _fit_status(
     num_holes: int,
     supported_fraction: float,
     boundary_coverage: float,
+    hole_offset_tolerance: float = DEFAULT_HOLE_OFFSET_TOLERANCE,
+    min_matching_holes_ratio: float = DEFAULT_MIN_MATCHING_HOLES_RATIO,
 ) -> tuple[str, bool, list[str]]:
     """Decide a fit's status and acceptance from its measured quality.
 
@@ -3097,15 +3120,15 @@ def _fit_status(
             f"Goodness-of-fit score ({heuristic_score:.1f}) is below configured threshold ({min_goodness_of_fit:.1f}); "
             "review or manually refine."
         ]
-    if hole_offset_norm is not None and hole_offset_norm > MAX_ACCEPTED_HOLE_OFFSET:
+    if hole_offset_norm is not None and hole_offset_norm > hole_offset_tolerance:
         # The score can stay high when the fitted holes sit beside the real ones
         # (a rim on the wrong edge, or tilt and rotation that half match the ring).
         px = f", {hole_offset_px:.1f} px" if hole_offset_px is not None else ""
         return "below_threshold_needs_review", False, [
             f"Median hole offset ({hole_offset_norm:.2f} hole radii{px}) is above the "
-            f"{MAX_ACCEPTED_HOLE_OFFSET:.2f} limit for automatic acceptance; review or manually refine."
+            f"{hole_offset_tolerance:g} limit for automatic acceptance; review or manually refine."
         ]
-    if matched_count is not None and matched_count < MIN_MATCHED_HOLE_FRACTION * num_holes:
+    if matched_count is not None and matched_count < min_matching_holes_ratio * num_holes:
         # In small or blurred frames, weak edges can count as support for template
         # holes with no hole under them, such as a 40-hole template on a 20-hole maze.
         return "below_threshold_needs_review", False, [
@@ -3399,10 +3422,10 @@ def _hole_ring_refit(
     is seen on fewer than ``RING_RIM_MIN_FRACTION`` of the rays or varies by more than
     ``RING_RIM_MAX_SPREAD``, or when the estimate is more than ``RING_ESTIMATE_MAX_CHANGE``
     from the configured value. Returns ``(homography, template)``, or ``None`` when too
-    few holes (``MIN_MATCHED_HOLE_FRACTION``) agree on one homography.
+    few holes (``RING_REFIT_MIN_HOLE_FRACTION``) agree on one homography.
     """
     cands = np.asarray(candidates, dtype=np.float64)
-    min_holes = max(6, int(math.ceil(MIN_MATCHED_HOLE_FRACTION * config.num_holes)))
+    min_holes = max(6, int(math.ceil(RING_REFIT_MIN_HOLE_FRACTION * config.num_holes)))
     if cands.ndim != 2 or len(cands) < min_holes:
         return None
     hole_px = _projected_hole_radius_px(h_best, config)
@@ -3484,18 +3507,20 @@ def auto_register_maze(
 ) -> MazeRegistrationResult:
     """Automatically fit normalized maze template onto a camera frame via Stages A-E (E runs before the optional D).
 
-    If the initial fast pass scores below 95 (``AUTO_FIT_TARGET_SCORE``), automatically
+    If the initial fast pass scores below ``options.auto_fit_target`` (default 95), automatically
     escalates through targeted local-minimum escapes, broader outer-boundary and hole-ring
     proposals, and an alternate sensitivity probe — stopping as soon as that score is met.
     The best fit found is then accepted if it scores at least ``options.min_goodness_of_fit``
-    (default 90.0) and passes the other checks. A threshold above 95 is also the target.
+    (default 90.0) and passes the other checks. A threshold above the target is also the target.
     """
     progress_cb = progress or _noop_progress
     cfg = config or MazeTemplateConfig()
     cfg.validate()
     opts = options or RegistrationOptions()
     opts.validate()
-    target_gof = max(AUTO_FIT_TARGET_SCORE, float(opts.min_goodness_of_fit))
+    target_gof = max(opts.auto_fit_target, opts.min_goodness_of_fit)
+    checks = {"hole_offset_tolerance": opts.hole_offset_tolerance,
+              "min_matching_holes_ratio": opts.min_matching_holes_ratio}
 
     gray_full = _to_gray_uint8(image)
     h_img, w_img = gray_full.shape[:2]
@@ -3535,6 +3560,7 @@ def auto_register_maze(
             fields=fields,
             sensitivity=opts.sensitivity,
             min_goodness_of_fit=target_gof,
+            **checks,
         )
         ref_b = eff_ell[3] if eff_ell is not None else 50.0
         rk = _rank_quality_report(rep, ref_b)
@@ -3775,7 +3801,7 @@ def auto_register_maze(
                     h_ep = params_to_homography(ep)
                     rep_ep, _ = evaluate_registration_quality(
                         gray_full, bcfg, h_ep, candidates=bcands, initial_ellipse=bell,
-                        fields=fields, sensitivity=opts.sensitivity, min_goodness_of_fit=target_gof,
+                        fields=fields, sensitivity=opts.sensitivity, min_goodness_of_fit=target_gof, **checks,
                     )
                     scored_escapes.append((_rank_quality_report(rep_ep, bell[3] if bell else 50.0), ep))
                 scored_escapes.sort(key=lambda item: item[0], reverse=True)
@@ -3855,20 +3881,7 @@ def auto_register_maze(
                     86,
                     f"Fit score {best_gof:.1f} < {target_gof:.1f}; probing sensitivity {alt_sens:.2f}…",
                 )
-                alt_opts = RegistrationOptions(
-                    initial_diameter_px=opts.initial_diameter_px,
-                    initial_orientation_deg=opts.initial_orientation_deg,
-                    sensitivity=alt_sens,
-                    boundary_weight=opts.boundary_weight,
-                    hole_weight=opts.hole_weight,
-                    image_weight=opts.image_weight,
-                    regularization_weight=opts.regularization_weight,
-                    optimize_template_radii=opts.optimize_template_radii,
-                    estimate_ring_radius=opts.estimate_ring_radius,
-                    refine_local=opts.refine_local,
-                    local_max_offset_ratio=opts.local_max_offset_ratio,
-                    min_goodness_of_fit=target_gof,
-                )
+                alt_opts = replace(opts, sensitivity=alt_sens, min_goodness_of_fit=target_gof)
                 alt_fields = _build_registration_fields(gray_full, cfg, alt_opts)
                 # Try refining from current best + top alternate hole-ring/Stage A proposal
                 if best_ell is not None:
@@ -4307,6 +4320,9 @@ def registration_to_dict(result: MazeRegistrationResult) -> dict[str, Any]:
             "refine_local": result.options.refine_local,
             "local_max_offset_ratio": result.options.local_max_offset_ratio,
             "min_goodness_of_fit": result.options.min_goodness_of_fit,
+            "auto_fit_target": result.options.auto_fit_target,
+            "hole_offset_tolerance": result.options.hole_offset_tolerance,
+            "min_matching_holes_ratio": result.options.min_matching_holes_ratio,
         },
         "initial_ellipse": list(result.initial_ellipse) if result.initial_ellipse is not None else None,
         "detected_candidates": np.asarray(result.candidates, dtype=np.float64).tolist(),
@@ -4336,6 +4352,13 @@ def save_registration_json(
     with atomic_output(dest) as temp:
         temp.write_text(text, encoding="utf-8")
     return dest
+
+
+def _review_options(settings: dict[str, Any]) -> dict[str, float]:
+    """The Auto Fit target and acceptance checks that *settings* has; the rest keep their defaults."""
+    return {name: settings[name]
+            for name in ("auto_fit_target", "hole_offset_tolerance", "min_matching_holes_ratio")
+            if settings.get(name) is not None}
 
 
 def require_upright_registration(path: str | Path, video_path: str | Path) -> None:
@@ -4420,6 +4443,7 @@ def load_registration_json(path: str | Path) -> MazeRegistrationResult:
         refine_local=bool(alg.get("refine_local", False)),
         local_max_offset_ratio=float(alg.get("local_max_offset_ratio", 0.65)),
         min_goodness_of_fit=float(min_gof_raw) if min_gof_raw is not None else DEFAULT_MIN_GOODNESS_OF_FIT,
+        **_review_options(alg),
     )
 
     quality = RegistrationQualityReport(
@@ -4636,6 +4660,7 @@ def registration_settings_from_project_config(
         estimate_ring_radius=bool(reg.get("estimate_ring_radius", True)),
         refine_local=bool(reg.get("refine_local", False)),
         min_goodness_of_fit=DEFAULT_MIN_GOODNESS_OF_FIT if min_gof_raw is None else min_gof_raw,
+        **_review_options(reg),
     )
     opts.validate()
 

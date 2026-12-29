@@ -281,6 +281,12 @@ class GeometryTests(unittest.TestCase):
             ("min_goodness_of_fit", 100.5),
             ("min_goodness_of_fit", float("nan")),
             ("min_goodness_of_fit", True),
+            ("auto_fit_target", 101),
+            ("auto_fit_target", True),
+            ("hole_offset_tolerance", 0),
+            ("hole_offset_tolerance", float("nan")),
+            ("min_matching_holes_ratio", 60),
+            ("min_matching_holes_ratio", -0.1),
         ]
         for key, bad_val in bad_reg_cases:
             cfg = load_default_config()

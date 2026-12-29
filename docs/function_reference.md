@@ -112,7 +112,8 @@ Opens a player for each video. Play or scrub to the trial start and click
 In variable-rate mode the frame times are read in the background first, and
 the marking buttons stay disabled until they are ready. **Mouse entered the
 escape box** starts unticked and is ticked automatically when the marked trial
-is shorter than 90% of `max_trial_duration`; click it to correct it. The choice
+is shorter than 90% of `max_trial_duration` (the project's
+`mouse_escaped_autocheck_fraction`); click it to correct it. The choice
 is saved in the `escaped` column of `video_config.csv`, which is added the first
 time it is needed, and pre-fills the checkbox next time. **Abort labeling** stops the
 batch. Resume opens only videos without valid bounds, so to add the escape
@@ -365,8 +366,9 @@ outputs changed since analysis are skipped. So are missing video files, with a
 `quality_checks.MissingVideoWarning`. A report under `run_reports/` records the
 outcome of each video.
 
-The scoreboard uses white for reference errors, red for working errors and
-orange for repetitive errors. Set `hardware=True` to try NVIDIA NVENC encoding.
+By default, the scoreboard uses white for reference errors, red for working
+errors and orange for repetitive errors. The project's `annotation_colors` set
+these and the overlay's colors. Set `hardware=True` to try NVIDIA NVENC encoding.
 If unavailable, encoding falls back to the default CPU encoder, libx264.
 Set `whimsical=True` for one floating `+1` per scored error and a party popper
 at the first accepted escape-hole visit. These effects use the event timeline
@@ -524,8 +526,10 @@ finds fainter edges and holes), `initial_diameter_px` and
 `initial_orientation_deg` (optional hints), `optimize_template_radii` (fit the
 ring and hole radii as well), `estimate_ring_radius` (read the ring radius from
 the image; default `True`), `refine_local` (per-hole ellipses),
-`min_goodness_of_fit` (score needed for acceptance, default 90; the search aims
-for at least 95) and the residual weights.
+`min_goodness_of_fit` (score needed for acceptance, default 90),
+`auto_fit_target` (score at which the search stops, default 95),
+`hole_offset_tolerance` and `min_matching_holes_ratio` (the other two acceptance
+checks, default 0.20 hole radii and 0.60) and the residual weights.
 
 **`auto_register_maze(image, config=None, options=None, *, initial_homography=None, registration_source=None, progress=None, cancelled=None)`**
 fits the maze to a BGR or grayscale image and returns a
@@ -600,6 +604,7 @@ import maze_plane
 import maze_registration_core as reg_core
 import workflow
 from dlc_processing import load_dlc_data
+from quality_checks import reject_poor_tracking
 from video_timing import load_video_timing
 
 config = workflow.load_project_config(PROJECT_DIR)
@@ -626,6 +631,15 @@ centroids = bm.dlc_to_centroids(
     average_mouse_body_length=config["average_mouse_body_length"],
     body_length_per_second_threshold=config["body_length_per_second_threshold"],
     anatomical_coherence_body_lengths=config["anatomical_coherence_body_lengths"],
+    centroid_reconstruction_seconds=config["centroid_reconstruction_seconds"],
+    tracking_gap_warning_seconds=config["tracking_gap_warning_seconds"],
+    tracking_check_fraction=config["tracking_check_fraction"],
+)
+reject_poor_tracking(                        # raises TrackingRejected beyond the project's limits
+    centroids, start_frame, end_frame, timing=timing,
+    max_gap_seconds=config["max_tracking_gap_to_reject"],
+    max_missing_orientation=config["max_missing_orientation"],
+    tracking_check_fraction=config["tracking_check_fraction"],
 )
 merged = bm.merge_and_calculate_distances(
     maze, centroids, start_frame, end_frame, hotspot_radius=config["hotspot_radius"],
@@ -638,6 +652,7 @@ scored, indices, timeline = bm.calculate_indices(
     max_trial_duration=config["max_trial_duration"],
     physical_maze_diameter=config["physical_maze_diameter"],
     trajectory_smoothing_seconds=config["trajectory_smoothing_seconds"],
+    tracking_check_fraction=config["tracking_check_fraction"],
     timing=timing, return_event_timeline=True,
 )
 ```
@@ -656,6 +671,7 @@ built-in groups `workflow.DEFAULT_ANTERIOR` and `workflow.DEFAULT_POSTERIOR`.
 | `maze_plane.rectify_keypoints(dlc, plane)` | Maps every keypoint into the maze plane |
 | `barnes_maze.match_escape_box_to_cluster(maze_df, xy, num_of_holes=None)` | Number of the hole nearest `xy`; warns when the click is far from every hole |
 | `barnes_maze.dlc_to_centroids(...)` | Keypoint filters, likelihood weighting and single-centroid reconstruction; `keypoint_weighting` is `"double_sigmoid"` (default) or `"linear"`, and a `weight_function` of your own replaces both |
+| `quality_checks.reject_poor_tracking(...)` | Raises `TrackingRejected` when a trial misses more tracking than the limits you pass; `None` turns a limit off |
 | `barnes_maze.merge_and_calculate_distances(...)` | Body angle, distances and smoothed per-frame hole interactions |
 | `barnes_maze.calculate_indices(...)` | Visit cleanup, exclusive assignment, errors, latency, visit times, first-hole angle, distance and speed; returns the scored table, the indices and, with `return_event_timeline=True`, the error timeline |
 | `barnes_maze.format_table_for_export(table)` | Rounds a table as the CSV exports do |

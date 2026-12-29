@@ -424,6 +424,7 @@ def calculate_indices(
     timing: VideoTiming | None = None,
     return_event_timeline: bool = False,
     trajectory_smoothing_seconds: float | None = None,
+    tracking_check_fraction: float | None = None,
 ):
     """
     Calculate reference, working, and repetitive errors on a trial as mutually
@@ -580,6 +581,7 @@ def calculate_indices(
 
     quality_notes = trial_quality_notes(
         df_out, full_frames, ambiguous_frames=ambiguous_frames[ambiguous_frames <= escape_start],
+        tracking_check_fraction=tracking_check_fraction,
     )
 
     # 7) Classify the same ordered visits for both the scoreboard and totals.

@@ -15,6 +15,7 @@ import annotate_video
 import annotate_video as annotation
 from tests.helpers import geometry, render_annotation_frames, interaction_events, review_geometry
 import barnes_maze as bm
+from project_config import annotation_colors, load_default_config
 
 ERROR_COLUMNS = list(annotation.ERROR_COLUMNS)
 from video_timing import VideoTiming
@@ -41,8 +42,8 @@ class AnnotationPaletteTests(unittest.TestCase):
         for row, rgb in cases:
             with self.subTest(row=row):
                 self.assertEqual(annotation._annotation_color(pd.Series(row)), rgb[::-1])
-        self.assertEqual(annotation.ANTERIOR_CENTROID_COLOR, (0, 255, 198)[::-1])
-        self.assertEqual(annotation.POSTERIOR_CENTROID_COLOR, (236, 0, 255)[::-1])
+        self.assertEqual(annotation.DEFAULT_COLORS["anterior_centroid"], (0, 255, 198)[::-1])
+        self.assertEqual(annotation.DEFAULT_COLORS["posterior_centroid"], (236, 0, 255)[::-1])
 
     def test_detection_and_processed_helpers_share_the_requested_palette(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -56,6 +57,62 @@ class AnnotationPaletteTests(unittest.TestCase):
                     color_fn = render.call_args.args[3]
                     self.assertEqual(color_fn(pd.Series({"Cluster": "main_maze"})), (200, 176, 0))
                     self.assertEqual(color_fn(pd.Series({"Cluster": 0})), (0, 202, 226))
+
+
+class ColorSettingTests(unittest.TestCase):
+    def test_project_colors_replace_the_defaults_everywhere_in_the_video(self):
+        names = list(load_default_config()["annotation_colors"])
+        chosen = {name: [10 + index, 60 + index, 200 + index] for index, name in enumerate(names)}
+        data = review_geometry(range(4))
+        data["Is_escape_box"] = (data.Cluster == 0).astype(int)
+        data["Is_mouse_interacting"] = ((data.Frame == 1) & (data.Cluster == 1)
+                                        | (data.Frame == 3) & (data.Cluster == 0)).astype(int)
+        data["Searched"] = ((data.Frame >= 1) & (data.Cluster == 1)).astype(int)
+        rim = data[data.Cluster == 0].assign(Cluster="main_maze", Center_X=500, Center_Y=300, Radius=40,
+                                             Is_escape_box=0, Is_mouse_interacting=0, Searched=0)
+        data = pd.concat([data, rim]).sort_values("Frame", kind="stable")
+        timeline = pd.DataFrame({"Frame": range(4), **{name: [0, 1, 1, 1] for name in annotation.ERROR_COLUMNS}})
+        with tempfile.TemporaryDirectory() as directory:
+            csv = Path(directory) / "merged.csv"
+            data.to_csv(csv, index=False)
+            with patch.object(annotation, "_annotate_video", return_value="output.mp4") as render:
+                annotation.annotate_video_with_csv("input.avi", str(csv), config={"annotation_colors": chosen})
+        with patch.object(cv2, "putText", wraps=cv2.putText) as text:
+            frames, _, _ = render_annotation_frames(
+                data, timeline, frame_count=4, color_fn=render.call_args.args[3],
+                config={"annotation_colors": chosen})
+        written = {call.args[5][::-1] for call in text.call_args_list}
+        self.assertLessEqual({tuple(chosen[name]) for name in names[7:]}, written)
+        self.assertFalse(written & set(annotation_colors().values()))
+
+        def drawn(frame):
+            pixels = {tuple(int(v) for v in bgr[::-1]) for bgr in np.unique(frames[frame].reshape(-1, 3), axis=0)}
+            return {name for name in names if tuple(chosen[name]) in pixels}
+
+        always = {"maze_outline", "anterior_centroid", "posterior_centroid"}
+        self.assertEqual(drawn(0) & {*names[:7]}, always | {"escape_hole", "unexplored_hole"})
+        self.assertEqual(drawn(1) & {*names[:7]}, always | {"escape_hole", "active_hole"})
+        self.assertEqual(drawn(2) & {*names[:7]}, always | {"escape_hole", "explored_hole"})
+        self.assertEqual(drawn(3) & {*names[:7]}, always | {"active_hole", "explored_hole"})
+        defaults = {tuple(value) for value in load_default_config()["annotation_colors"].values()}
+        for frame in frames:
+            pixels = {tuple(int(v) for v in bgr[::-1]) for bgr in np.unique(frame.reshape(-1, 3), axis=0)}
+            self.assertFalse(pixels & defaults)
+        with patch.object(cv2, "putText", wraps=cv2.putText) as text:
+            annotation._draw_live_indices(np.zeros((480, 640, 3), np.uint8), [0, 0, 0], escape_found=True,
+                                          colors=annotation.bgr_colors({"annotation_colors": chosen}))
+        self.assertEqual([call.args[5][::-1] for call in text.call_args_list], [tuple(chosen[n]) for n in names[7:]])
+
+    def test_colors_left_out_keep_their_defaults_and_unusable_ones_are_refused(self):
+        defaults = annotation_colors()
+        self.assertEqual(annotation_colors({"annotation_colors": None}), defaults)
+        self.assertEqual(annotation_colors({"annotation_colors": {"escape_hole": [0, 0, 255]}}),
+                         defaults | {"escape_hole": (0, 0, 255)})
+        for value in (None, "#0000FF", [0, 0], [0, 0, 256], [0, 0, -1], [0, 0, 1.5], [True, 0, 0]):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "annotation_colors.escape_hole"):
+                annotation_colors({"annotation_colors": {"escape_hole": value}})
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            annotation_colors({"annotation_colors": [1, 2, 3]})
 
 
 class PreparedOverlayTests(unittest.TestCase):

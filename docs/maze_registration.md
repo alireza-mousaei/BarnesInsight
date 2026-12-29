@@ -63,14 +63,20 @@ A fit passes the automatic checks when all of these hold:
    the share of holes with image support, `c` the share of the rim outline on
    an image edge, and `e` the median offset of the fitted holes from detected
    holes, in hole radii.
-2. **Hole offset** (`hole_center_normalized_error`) of at most 0.20 hole radii.
+2. **Hole offset** (`hole_center_normalized_error`) of at most
+   `hole_offset_tolerance` (default 0.20 hole radii).
    The window labels a fit that fails only this check "Holes Offset". It catches
    fits with every hole slightly beside the real one, which can still score
    high.
-3. **Matched holes**: at least 60% of the model's holes match a detected hole
-   (`matched_candidate_count`). The window labels a failure "Holes Unmatched".
+3. **Matched holes**: at least `min_matching_holes_ratio` (default 0.60, or 60%)
+   of the model's holes match a detected hole (`matched_candidate_count`). The window labels a failure "Holes Unmatched".
    It catches a model with more holes than the maze, such as `num_of_holes: 40`
    on a 20-hole maze, where weak edges can pass as support for the extra holes.
+
+These limits are set under `maze_registration:` in `project_config.yaml`. Each
+maze file keeps the limits and the verdict from when it was fitted, so new limits
+apply to new fits, and to a saved fit once you adjust it or fit it again in the
+window. There, **Min fit score** starts from the saved fit's own value.
 
 The score is for triage, not a measure of accuracy. Look at every fit at least
 once, in the camera and overhead views.
@@ -167,9 +173,17 @@ listed in the [usage reference](usage_reference.md#maze-registration)).
 - **`refine_local`** (default `true` in new projects) enables the hole ellipse
   fit and outlier check after the main fit.
 - **`min_goodness_of_fit`** (90): lowering it accepts more fits automatically
-  but does not override the hole-offset and matched-hole checks. It does not
-  shorten the search: Auto Fit tries to reach at least 95 whatever it is set
-  to, or this value if it is higher.
+  but does not override the hole-offset and matched-hole checks, and does not
+  shorten the search.
+- **`auto_fit_target`** (95): Auto Fit keeps searching until it reaches this
+  score, or `min_goodness_of_fit` if that is higher. Lowering it ends the search
+  sooner, with possibly worse fits. Raising it makes the search longer for
+  videos that cannot reach it.
+- **`hole_offset_tolerance`** (0.20) and **`min_matching_holes_ratio`** (0.60):
+  the limits of the hole-offset and matched-hole checks above. In 236 real frames,
+  correct fits stayed at or below 0.15 hole radii and fits visibly beside the
+  holes were at 0.26 or above, so be careful above 0.20. A ratio of 0.50 or less
+  can accept a 40-hole model on a 20-hole maze.
 - **`optimize_template_radii`**: fits ring and hole radii freely. Usually not
   needed; prefer `estimate_ring_radius`.
 - **`use_background`**, **`background_method`**, **`background_samples`**:
@@ -200,8 +214,8 @@ on the longer side.
   them on a circle is found, they are numbered in order around it (counting
   missing holes across wider gaps), and the homography is fitted to them with
   RANSAC. This rescues fits where the rim was found on the wrong edge, such as
-  the bottom of the platform's visible side. If the score is below 95 (or
-  `min_goodness_of_fit`, if that is higher), the search widens step by step
+  the bottom of the platform's visible side. If the score is below `auto_fit_target` (95, or
+  `min_goodness_of_fit` if that is higher), the search widens step by step
   (refreshed candidates, escapes from local minima, more rim proposals, a
   second sensitivity) and stops once that score is reached.
 - **Stage E, hole-ring refit.** The homography is refitted to the detected

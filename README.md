@@ -105,10 +105,10 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
 2. **Select the escape hole** by clicking it in a frame of each video.
 3. **Mark trial start and end** in a frame-accurate player. **Mouse entered
    the escape box** is ticked for you when the marked trial is shorter than 90%
-   of `max_trial_duration`; check it before clicking **Done** and correct it
-   if needed. The answer is saved in an optional `escaped` column of
-   `video_config.csv` and reported as `Escaped`. Projects without this column
-   still work.
+   of `max_trial_duration` (change this with `mouse_escaped_autocheck_fraction`);
+   check it before clicking **Done** and correct it if needed. The answer is
+   saved in an optional `escaped` column of `video_config.csv` and reported as
+   `Escaped`. Projects without this column still work.
 
    > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
    > yourself. Otherwise the trial is saved as not escaped.

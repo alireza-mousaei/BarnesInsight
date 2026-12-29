@@ -60,14 +60,16 @@ class QtConfigurationTests(unittest.TestCase):
             video.parent.mkdir()
             video.touch()
             workflow.save_project_config(project, {"video_fps": 50, "frame_rate_mode": "constant",
-                                                   "max_trial_duration": 90})
+                                                   "max_trial_duration": 90,
+                                                   "mouse_escaped_autocheck_fraction": .75})
             pd.DataFrame([dict(video=str(video), start_frame=0, end_frame=0,
                                escape_box_coordinates="(0, 0)", dlc_file="")]).to_csv(
                 project / workflow.VIDEO_CONFIG_FILE, index=False)
             with patch("pyqt_player.mark_video_frames", return_value=(50, 100)) as mark:
                 workflow.mark_start_end(str(project))
                 mark.assert_called_once_with(str(video), frame_rate=50, frame_rate_mode="constant",
-                                             escaped=None, return_escaped=True, max_trial_duration=90)
+                                             escaped=None, return_escaped=True, max_trial_duration=90,
+                                             mouse_escaped_autocheck_fraction=.75)
 
 
 class MarkerLoadingTests(unittest.TestCase):
@@ -93,7 +95,7 @@ class MarkerLoadingTests(unittest.TestCase):
         def load(*args):
             release.wait(5)
             return timing
-        with patch.object(marker, '_configured_settings', return_value={'video_fps': 999, 'frame_rate_mode': 'variable', 'max_trial_duration': 180}), \
+        with patch.object(marker, '_configured_settings', return_value={'video_fps': 999, 'frame_rate_mode': 'variable', 'max_trial_duration': 180, 'mouse_escaped_autocheck_fraction': .9}), \
              patch('pyqt_player.load_video_timing', side_effect=load):
             try:
                 marker.load_video(preload=True)
@@ -139,7 +141,7 @@ class MarkerLoadingTests(unittest.TestCase):
 
     def test_timestamp_failure_keeps_marking_disabled_without_an_approximate_fallback(self):
         marker = self.marker()
-        with patch.object(marker, '_configured_settings', return_value={'video_fps': 30, 'frame_rate_mode': 'variable', 'max_trial_duration': 180}), \
+        with patch.object(marker, '_configured_settings', return_value={'video_fps': 30, 'frame_rate_mode': 'variable', 'max_trial_duration': 180, 'mouse_escaped_autocheck_fraction': .9}), \
              patch('pyqt_player.load_video_timing', side_effect=RuntimeError('bad timestamps')), \
              patch('pyqt_player.QMessageBox.critical') as error:
             marker.load_video(preload=True)
@@ -164,7 +166,7 @@ class MarkerLoadingTests(unittest.TestCase):
                         release.wait(5)
                         raise RuntimeError('old video failed')
                     return ready
-                with patch.object(marker, '_configured_settings', return_value={'video_fps': 30, 'frame_rate_mode': 'variable', 'max_trial_duration': 180}), \
+                with patch.object(marker, '_configured_settings', return_value={'video_fps': 30, 'frame_rate_mode': 'variable', 'max_trial_duration': 180, 'mouse_escaped_autocheck_fraction': .9}), \
                      patch('pyqt_player.load_video_timing', side_effect=load), \
                      patch('pyqt_player.QMessageBox.critical') as error:
                     try:
@@ -189,7 +191,7 @@ class MarkerLoadingTests(unittest.TestCase):
 
     def test_constant_rate_marker_needs_no_worker_or_timestamp_scan(self):
         marker = self.marker()
-        with patch.object(marker, '_configured_settings', return_value={'video_fps': 29.97, 'frame_rate_mode': 'constant', 'max_trial_duration': 180}), \
+        with patch.object(marker, '_configured_settings', return_value={'video_fps': 29.97, 'frame_rate_mode': 'constant', 'max_trial_duration': 180, 'mouse_escaped_autocheck_fraction': .9}), \
              patch('pyqt_player.threading.Thread') as worker, \
              patch('video_timing._read_timestamps', side_effect=AssertionError('no scan')):
             marker.load_video(preload=True)
@@ -338,7 +340,7 @@ class SelectionAndMarkerDialogTests(unittest.TestCase):
         def slow_load(*args):
             release.wait(5)
             raise RuntimeError('late failure after abort')
-        with patch.object(marker, '_configured_settings', return_value={'video_fps': 30, 'frame_rate_mode': 'variable', 'max_trial_duration': 180}), \
+        with patch.object(marker, '_configured_settings', return_value={'video_fps': 30, 'frame_rate_mode': 'variable', 'max_trial_duration': 180, 'mouse_escaped_autocheck_fraction': .9}), \
              patch('pyqt_player.load_video_timing', side_effect=slow_load), \
              patch('pyqt_player.QMessageBox.critical') as error:
             try:
@@ -405,6 +407,34 @@ class SelectionAndMarkerDialogTests(unittest.TestCase):
                 self.assertIs(marker.escapedCheckBox.isChecked(), expected)
                 marker.finish_and_close()
                 self.assertIs(marker.escaped, expected)
+
+    def test_autocheck_fraction_sets_when_the_escape_checkbox_is_ticked(self):
+        # The limit is 1000 frames. 0 turns the automatic tick off.
+        for fraction, end, expected in ((.5, 499, True), (.5, 500, False), (1, 999, True), (1, 1000, False),
+                                        (0, 10, False)):
+            with self.subTest(fraction=fraction, end=end):
+                marker = self.escape_marker(mouse_escaped_autocheck_fraction=fraction)
+                self.mark(marker, 0, end)
+                self.assertIs(marker.escapedCheckBox.isChecked(), expected)
+                tip = marker.escapedCheckBox.toolTip()
+                self.assertEqual(f"{100 * fraction:g}% of max_trial_duration" in tip, fraction > 0)
+        self.assertIn("90% of max_trial_duration", self.escape_marker().escapedCheckBox.toolTip())
+        with self.assertRaisesRegex(ValueError, "mouse_escaped_autocheck_fraction"):
+            self.escape_marker(mouse_escaped_autocheck_fraction=90)
+
+    def test_opening_a_video_uses_its_own_project_settings(self):
+        from pyqt_player import VideoMarker
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            workflow.save_project_config(project, {"mouse_escaped_autocheck_fraction": .4, "max_trial_duration": 60})
+            marker = VideoMarker()
+            self.addCleanup(marker.close)
+            self.assertEqual((marker.autocheck_fraction, marker.max_trial_duration), (.9, 180))
+            with patch("pyqt_player.QFileDialog.getOpenFileName", return_value=(str(project / "trial.avi"), "")), \
+                 patch.object(marker, "_start_frame_preview"), patch.object(marker, "_load_timing"):
+                marker.load_video()
+            self.assertEqual((marker.autocheck_fraction, marker.max_trial_duration), (.4, 60))
+            self.assertIn("40% of max_trial_duration", marker.escapedCheckBox.toolTip())
 
     def test_escape_checkbox_follows_recorded_frame_times(self):
         from video_timing import VideoTiming

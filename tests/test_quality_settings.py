@@ -18,7 +18,10 @@ from project_config import (
     DEFAULT_CONFIG_PATH, KEYPOINT_WEIGHTINGS, UnknownSettingWarning, config_mapping, load_default_config,
     normalize_video_config, validate_analysis_config,
 )
-from quality_checks import MissingMouseCoordinatesWarning, trial_quality_notes, warn_missing_mouse_coordinates
+from quality_checks import (
+    MissingMouseCoordinatesWarning, TrackingRejected, checked_frames, reject_poor_tracking, trial_quality_notes,
+    warn_missing_mouse_coordinates,
+)
 from tests.helpers import detections, maze
 from video_timing import VideoTiming
 import workflow
@@ -250,10 +253,10 @@ class MissingMouseQualityTests(unittest.TestCase):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.warn(data)
-            self.warn(lose_mouse(centroids(), 0, 69))  # Interior portion is exactly 2 seconds.
+            self.warn(lose_mouse(centroids(), 0, 44))  # The checked part is exactly 2 seconds.
         self.assertFalse(caught)
         with self.assertWarns(MissingMouseCoordinatesWarning):
-            self.warn(lose_mouse(centroids(), 0, 70))
+            self.warn(lose_mouse(centroids(), 0, 45))
 
     def test_one_missing_centroid_does_not_warn_and_missing_rows_do(self):
         data = lose_mouse(centroids(), 100, 500, ["Anterior_X", "Anterior_Y"])
@@ -315,6 +318,84 @@ class MissingMouseQualityTests(unittest.TestCase):
         notes = trial_quality_notes(lose_mouse(whole, 125, 1075), frames)
         self.assertIn(" 0/951 ", notes)
         self.assertNotIn("No usable", notes)
+
+    def test_one_setting_chooses_the_checked_part_for_every_tracking_check(self):
+        frames = np.arange(100, 1101)
+        for fraction, first, last in ((None, 125, 1075), (.95, 125, 1075), (.9, 150, 1050), (1, 100, 1100)):
+            with self.subTest(fraction=fraction):
+                checked = checked_frames(frames, fraction)
+                self.assertEqual((checked[0], checked[-1]), (first, last))
+                # Tracking lost just outside the checked part counts for no check, and just inside for all.
+                outside = lose_mouse(lose_mouse(centroids(100, 1100), 0, first - 1), last + 1, 1200)
+                inside = lose_mouse(outside, first, first)
+                options = dict(timing=VideoTiming(fps=10), tracking_check_fraction=fraction)
+                self.assertEqual(trial_quality_notes(outside, frames, tracking_check_fraction=fraction), "n/a")
+                self.assertIn(f"in the middle {100 * (fraction or .95):g}% of the trial",
+                              trial_quality_notes(inside, frames, tracking_check_fraction=fraction))
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    warn_missing_mouse_coordinates(outside, 100, 1100, max_seconds=0, **options)
+                with self.assertWarns(MissingMouseCoordinatesWarning):
+                    warn_missing_mouse_coordinates(inside, 100, 1100, max_seconds=0, **options)
+                limits = dict(max_gap_seconds=.01, max_missing_orientation=0, **options)
+                reject_poor_tracking(outside, 100, 1100, **limits)
+                with self.assertRaises(TrackingRejected):
+                    reject_poor_tracking(inside, 100, 1100, **limits)
+        # Short trials always keep a frame to check.
+        for length in range(1, 6):
+            self.assertGreater(len(checked_frames(np.arange(length), 1e-12)), 0)
+
+    def test_gap_warning_time_can_be_changed_or_turned_off(self):
+        tracks = {part: [[0 if part == "nose" else 10, 0, 0 if 20 <= frame < 30 else 1]
+                         for frame in range(101)] for part in ("nose", "hip")}
+        for setting, expected in (({}, 0), ({"tracking_gap_warning_seconds": 1}, 0),
+                                  ({"tracking_gap_warning_seconds": .9}, 1),
+                                  ({"tracking_gap_warning_seconds": None}, 0)):
+            with self.subTest(setting=setting), warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                dlc_to_centroids(detections(tracks), ["nose"], ["hip"], 0, 100, maze_df=maze(range(101)),
+                                 fps=10, **setting)
+                self.assertEqual(len(caught), expected)
+                if expected:
+                    self.assertIn("longer than 0.9 seconds", str(caught[0].message))
+
+    def test_trials_are_rejected_only_beyond_the_limits_that_are_set(self):
+        def reject(data, **limits):
+            reject_poor_tracking(data, 0, 1000, timing=VideoTiming(fps=10), **limits)
+
+        gap = lose_mouse(centroids(), 200, 249)  # 5 s, in 50 of the 951 checked frames.
+        reject(lose_mouse(centroids(), 0, 1000))  # No limits set.
+        reject(gap, max_gap_seconds=5, max_missing_orientation=50 / 951)
+        with self.assertRaisesRegex(TrackingRejected, r"5\.00 s in frames 200–249 \(max_tracking_gap_to_reject is 4\.9\)"):
+            reject(gap, max_gap_seconds=4.9)
+        with self.assertRaisesRegex(TrackingRejected, r"50 of 951 frames \(5\.3%\).*max_missing_orientation is 0\.05"):
+            reject(gap, max_missing_orientation=.05)
+        # One centroid is a position but no orientation, so it is no gap.
+        one = lose_mouse(centroids(), 200, 249, ["Posterior_X", "Posterior_Y"])
+        reject(one, max_gap_seconds=.1)
+        with self.assertRaises(TrackingRejected):
+            reject(one, max_missing_orientation=.05)
+        # The longest gap decides, not the total.
+        reject(lose_mouse(lose_mouse(centroids(), 200, 229), 231, 260), max_gap_seconds=3)
+        both = lose_mouse(lose_mouse(centroids(), 300, 349, ["Anterior_X"]), 400, 440)
+        with self.assertRaisesRegex(TrackingRejected, "4.10 s in frames 400–440.*; 91 of 951"):
+            reject(both, max_gap_seconds=1, max_missing_orientation=0)
+
+    def test_tracking_settings_are_validated(self):
+        config = load_default_config()
+        for name in ("max_tracking_gap_to_reject", "max_missing_orientation"):
+            self.assertIsNone(config[name])
+        validate_analysis_config(config | {
+            "max_tracking_gap_to_reject": 3, "max_missing_orientation": .2, "tracking_gap_warning_seconds": None,
+            "centroid_reconstruction_seconds": 0, "tracking_check_fraction": 1})
+        for name, values in {
+            "max_tracking_gap_to_reject": (0, -1, np.nan, True), "max_missing_orientation": (-.1, 20, True),
+            "tracking_gap_warning_seconds": (-1, np.inf), "centroid_reconstruction_seconds": (-1, np.nan),
+            "tracking_check_fraction": (0, 95, True),
+        }.items():
+            for value in values:
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
+                    validate_analysis_config(config | {name: value})
 
     def test_duplicate_centroid_frames_raise_without_deprecation_warning(self):
         data = pd.concat([centroids(end=20), centroids(end=0)], ignore_index=True)
