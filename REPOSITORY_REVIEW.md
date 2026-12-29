@@ -19,7 +19,7 @@ What exists: trials without any usable centroid pair are refused; `Notes`
 reports the share of frames in the middle 95% of the trial with a centroid pair
 after reconstruction; and a warning, also saved in `Notes`, flags gaps of more
 than 2 s with both centroids missing in that part. Projects can refuse trials
-with `max_tracking_gap_to_reject` and `max_missing_orientation`, but both are off
+with `tracking_gap_rejection_seconds` and `max_missing_orientation`, but both are off
 by default because no limits have been validated. Reconstructed positions count
 as tracked in all of these, so their share still needs an agreed quality-control
 rule, as do uncertain visits and the inclusion criteria for distance and speed.

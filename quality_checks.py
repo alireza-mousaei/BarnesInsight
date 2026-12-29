@@ -135,7 +135,7 @@ def reject_poor_tracking(centroids, start_frame, end_frame, *, timing, max_gap_s
                          max_missing_orientation=None, tracking_check_fraction=None):
     """Raise :class:`TrackingRejected` if a trial misses more tracking than the project allows.
 
-    *max_gap_seconds* is the ``max_tracking_gap_to_reject`` setting: the longest
+    *max_gap_seconds* is the ``tracking_gap_rejection_seconds`` setting: the longest
     time in a row without either centroid. *max_missing_orientation* is the
     largest fraction of frames without both centroids, whose orientation is
     unknown. ``None`` turns a limit off. Both look at the middle of the trial
@@ -153,7 +153,7 @@ def reject_poor_tracking(centroids, start_frame, end_frame, *, timing, max_gap_s
         first, last, seconds = max(gaps, key=lambda gap: gap[2], default=(0, 0, 0.0))
         if _longer(seconds, max_gap_seconds):
             problems.append(f"both centroids are missing for {seconds:.2f} s in frames {first}–{last} "
-                            f"(max_tracking_gap_to_reject is {max_gap_seconds:g})")
+                            f"(tracking_gap_rejection_seconds is {max_gap_seconds:g})")
     if max_missing_orientation is not None:
         missing = int((~(anterior & posterior)).sum())
         share = missing / len(frames)

@@ -269,8 +269,8 @@ def validate_analysis_config(config):
     validate_check_fraction(config["tracking_check_fraction"])
     if config["tracking_gap_warning_seconds"] is not None:
         nonnegative_float(config["tracking_gap_warning_seconds"], "tracking_gap_warning_seconds")
-    if config["max_tracking_gap_to_reject"] is not None:
-        positive_float(config["max_tracking_gap_to_reject"], "max_tracking_gap_to_reject")
+    if config["tracking_gap_rejection_seconds"] is not None:
+        positive_float(config["tracking_gap_rejection_seconds"], "tracking_gap_rejection_seconds")
     if config["max_missing_orientation"] is not None:
         probability(config["max_missing_orientation"], "max_missing_orientation")
     if config.get("trajectory_smoothing_seconds") is not None:

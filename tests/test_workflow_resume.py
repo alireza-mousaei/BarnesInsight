@@ -15,7 +15,7 @@ import workflow
 from workflow_results import read_indices
 from workflow_state import existing_action, read_record
 from quality_checks import MissingMouseCoordinatesWarning
-from tests.helpers import synthetic_project
+from tests.helpers import synthetic_project, template_sections
 
 
 class ResumeTests(unittest.TestCase):
@@ -422,7 +422,7 @@ class ResumeTests(unittest.TestCase):
         self.assertNotIn("unknown", rows.loc["trial.avi", "Notes"])
         self.assertTrue(rows.Reference_error.notna().all())
 
-        for setting, value, reason in (("max_tracking_gap_to_reject", .6, "missing for 0.70 s in frames 12–25"),
+        for setting, value, reason in (("tracking_gap_rejection_seconds", .6, "missing for 0.70 s in frames 12–25"),
                                        ("max_missing_orientation", .4, "14 of 31 frames (45.2%)")):
             with self.subTest(setting=setting):
                 workflow.save_project_config(self.root, config | {setting: value})
@@ -441,7 +441,7 @@ class ResumeTests(unittest.TestCase):
                     pooled = workflow.compile_indices_csv(self.root, output_path=self.root / "pooled.csv",
                                                           on_existing="overwrite")
                 self.assertEqual(pooled.file_name.tolist(), ["trial.avi"])
-        workflow.save_project_config(self.root, config | {"max_tracking_gap_to_reject": .75,
+        workflow.save_project_config(self.root, config | {"tracking_gap_rejection_seconds": .75,
                                                           "max_missing_orientation": .5})
         self.assertTrue(self.rows().Reference_error.notna().all())
 
@@ -450,7 +450,7 @@ class ResumeTests(unittest.TestCase):
 
         config = self.two_videos()
         chosen = {"centroid_reconstruction_seconds": .3, "tracking_gap_warning_seconds": 7,
-                  "tracking_check_fraction": .8, "max_tracking_gap_to_reject": 9, "max_missing_orientation": .9}
+                  "tracking_check_fraction": .8, "tracking_gap_rejection_seconds": 9, "max_missing_orientation": .9}
         workflow.save_project_config(self.root, config | chosen)
         with patch.object(barnes_maze, "dlc_to_centroids", wraps=barnes_maze.dlc_to_centroids) as centroids, \
              patch.object(barnes_maze, "calculate_indices", wraps=barnes_maze.calculate_indices) as indices, \
@@ -461,6 +461,18 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(indices.call_args.kwargs["tracking_check_fraction"], .8)
         self.assertEqual({name: value for name, value in reject.call_args.kwargs.items() if name != "timing"},
                          {"max_gap_seconds": 9, "max_missing_orientation": .9, "tracking_check_fraction": .8})
+
+    def test_settings_in_the_display_section_do_not_change_the_scores(self):
+        config = self.two_videos()
+        before = self.rows("overwrite").drop(columns="Notes")
+        changed = {"tracking_gap_warning_seconds": 0, "mouse_escaped_autocheck_fraction": .5,
+                   "save_all_generated_dataframes": True, "annotation_colors": {"escape_hole": [0, 0, 255]}}
+        reserved = {"escape_box_detection_mode", "escape_box_marker_names"}
+        self.assertEqual({*changed, *reserved}, set(template_sections()["4. WARNINGS AND DISPLAY"]))
+        workflow.save_project_config(self.root, config | changed)
+        with self.assertWarns(MissingMouseCoordinatesWarning):
+            after = self.rows("overwrite").drop(columns="Notes")
+        pd.testing.assert_frame_equal(after, before)
 
     def test_settings_that_do_not_change_scores_do_not_rescore(self):
         _, config = synthetic_project(self.root)

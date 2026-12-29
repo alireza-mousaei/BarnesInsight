@@ -243,7 +243,7 @@ used.
 | Centroids | `centroid_reconstruction_seconds` | 2 | s on either side; 0 disables |
 | Tracking checks | `tracking_check_fraction` | 0.95 | middle fraction of the trial's frames that is checked |
 | Tracking checks | `tracking_gap_warning_seconds` | 2 | s without either centroid that give a warning |
-| Tracking checks | `max_tracking_gap_to_reject` | not set | s without either centroid beyond which a trial is not scored |
+| Tracking checks | `tracking_gap_rejection_seconds` | not set | s without either centroid beyond which a trial is not scored |
 | Tracking checks | `max_missing_orientation` | not set | fraction of checked frames without both centroids beyond which a trial is not scored |
 | Visits | `hotspot_radius` | 15 | maze-plane pixels added to the hole radius |
 | Visits | `critical_angle` | 45 | degrees |
@@ -265,7 +265,7 @@ used.
   distance bridges gaps between usable positions. `Notes` reports the share of
   trial frames with both centroids available after reconstruction, which is not
   the share observed directly. Report how much tracking was missing and any
-  exclusions. If you exclude trials with `max_tracking_gap_to_reject` or
+  exclusions. If you exclude trials with `tracking_gap_rejection_seconds` or
   `max_missing_orientation`, set the limits before seeing the results and use the
   same ones for all groups.
 - **Entry latency.** `Time_to_enter_escape_box` is the trial duration. It

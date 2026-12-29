@@ -1351,7 +1351,7 @@ def recognize_maze_and_process(
         start_frame,
         end_frame,
         timing=timing,
-        max_gap_seconds=config["max_tracking_gap_to_reject"],
+        max_gap_seconds=config["tracking_gap_rejection_seconds"],
         max_missing_orientation=config["max_missing_orientation"],
         tracking_check_fraction=config["tracking_check_fraction"],
     )

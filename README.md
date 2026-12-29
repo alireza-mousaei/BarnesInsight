@@ -199,7 +199,10 @@ files of several projects into `master_indices.csv`.
 ## Settings to check
 
 Every setting has a comment in `project_config.yaml`; the
-[usage reference](docs/usage_reference.md#settings) lists them all.
+[usage reference](docs/usage_reference.md#settings) lists them all. The file has
+four sections: set the first for every project, adjust the second to your videos,
+and leave the third alone unless something goes wrong. The fourth does not change
+the scores. These are the main settings of the first two:
 
 | Setting | Default | Check |
 | --- | --- | --- |

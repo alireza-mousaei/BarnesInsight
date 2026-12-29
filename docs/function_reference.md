@@ -637,7 +637,7 @@ centroids = bm.dlc_to_centroids(
 )
 reject_poor_tracking(                        # raises TrackingRejected beyond the project's limits
     centroids, start_frame, end_frame, timing=timing,
-    max_gap_seconds=config["max_tracking_gap_to_reject"],
+    max_gap_seconds=config["tracking_gap_rejection_seconds"],
     max_missing_orientation=config["max_missing_orientation"],
     tracking_check_fraction=config["tracking_check_fraction"],
 )

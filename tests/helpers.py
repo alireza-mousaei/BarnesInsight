@@ -107,6 +107,16 @@ def interaction_events(events, frames=30):
     return pd.concat(tables, ignore_index=True)
 
 
+def template_sections():
+    """The settings under each ===== heading of default_project_config.yaml."""
+    import re
+    import yaml
+    from project_config import DEFAULT_CONFIG_PATH
+
+    parts = re.split(r"^# =+\n# (\d\. .+)\n(?:# .+\n)+?# =+\n", DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"), flags=re.M)
+    return {title: list(yaml.safe_load(body)) for title, body in zip(parts[1::2], parts[2::2])}
+
+
 def review_geometry(frames):
     rows = []
     for frame in frames:

@@ -35,7 +35,7 @@ is created or loaded.
   of [`default_project_config.yaml`](../default_project_config.yaml); any
   setting missing from it takes the default. A name that is not a setting,
   such as a misspelled one, is ignored with a warning. Saving from Python
-  (`save_project_config`) drops the comments, so edit the file by hand where
+  (`save_project_config`) drops the comments and section headings, so edit the file by hand where
   you can.
 - **`video_config.csv`**: one row per video with `video` (path),
   `start_frame`, `end_frame`, `escape_box_coordinates` and `dlc_file`. Frame
@@ -77,7 +77,17 @@ place.
 
 ## Settings
 
-All settings of `project_config.yaml`, with their defaults.
+All settings of `project_config.yaml`, with their defaults. The tables below are
+sorted by topic. The file itself has four sections, sorted by whether you should
+change the settings:
+
+1. **Your project**: set these before you analyze. They describe your videos,
+   maze and DeepLabCut model.
+2. **Scoring**: worth adjusting to your videos. They change the scores, so use
+   the same values for every group.
+3. **Advanced**: best left alone unless something goes wrong, such as poor maze
+   fits. They can change the scores.
+4. **Warnings and display**: change these freely. They do not change the scores.
 
 ### General and timing
 
@@ -148,7 +158,7 @@ missing stay missing.
 | --- | --- | --- |
 | `tracking_check_fraction` | 0.95 | Middle part of the trial that these checks look at. 0.95 leaves out the first and last 2.5% of its frames; 1 checks the whole trial |
 | `tracking_gap_warning_seconds` | 2 | Warn if both centroids are missing for longer than this in a row; `null` never warns |
-| `max_tracking_gap_to_reject` | `null` | Refuse to score the trial if both centroids are missing for longer than this many seconds in a row; `null` never refuses |
+| `tracking_gap_rejection_seconds` | `null` | Refuse to score the trial if both centroids are missing for longer than this many seconds in a row; `null` never refuses |
 | `max_missing_orientation` | `null` | Refuse to score the trial if more than this fraction of the checked frames (0–1) lacks one or both centroids; `null` never refuses |
 
 The checks run after missing centroids are rebuilt. With one centroid the mouse's
@@ -162,7 +172,7 @@ example, this refuses trials with a gap of more than 5 s or without orientation
 on more than 20% of the frames:
 
 ```yaml
-max_tracking_gap_to_reject: 5
+tracking_gap_rejection_seconds: 5
 max_missing_orientation: 0.2
 ```
 

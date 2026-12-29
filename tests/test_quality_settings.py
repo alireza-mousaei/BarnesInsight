@@ -22,7 +22,7 @@ from quality_checks import (
     MissingMouseCoordinatesWarning, TrackingRejected, checked_frames, reject_poor_tracking, trial_quality_notes,
     warn_missing_mouse_coordinates,
 )
-from tests.helpers import detections, maze
+from tests.helpers import detections, maze, template_sections
 from video_timing import VideoTiming
 import workflow
 
@@ -52,6 +52,16 @@ class ConfigurationTests(unittest.TestCase):
             self.assertNotIn("dlc_sigmoid_p0", loaded)
             self.assertNotIn("dlc_sigmoid_k", loaded)
             self.assertTrue((project / workflow.VIDEO_CONFIG_FILE).exists())
+
+    def test_template_groups_every_setting_in_four_sections(self):
+        sections = template_sections()
+        self.assertEqual(list(sections), ["1. YOUR PROJECT", "2. SCORING", "3. ADVANCED", "4. WARNINGS AND DISPLAY"])
+        project, scoring, advanced, display = sections.values()
+        self.assertEqual([*project, *scoring, *advanced, *display], list(load_default_config()))
+        self.assertLessEqual({"DLC_suffix", "video_fps", "max_trial_duration", "physical_maze_diameter"}, set(project))
+        self.assertLessEqual({"hotspot_radius", "critical_angle", "min_visit_seconds"}, set(scoring))
+        self.assertIn("maze_registration", advanced)
+        self.assertIn("annotation_colors", display)
 
     def test_automatic_config_creation_preserves_comments_too(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -366,7 +376,7 @@ class MissingMouseQualityTests(unittest.TestCase):
         gap = lose_mouse(centroids(), 200, 249)  # 5 s, in 50 of the 951 checked frames.
         reject(lose_mouse(centroids(), 0, 1000))  # No limits set.
         reject(gap, max_gap_seconds=5, max_missing_orientation=50 / 951)
-        with self.assertRaisesRegex(TrackingRejected, r"5\.00 s in frames 200–249 \(max_tracking_gap_to_reject is 4\.9\)"):
+        with self.assertRaisesRegex(TrackingRejected, r"5\.00 s in frames 200–249 \(tracking_gap_rejection_seconds is 4\.9\)"):
             reject(gap, max_gap_seconds=4.9)
         with self.assertRaisesRegex(TrackingRejected, r"50 of 951 frames \(5\.3%\).*max_missing_orientation is 0\.05"):
             reject(gap, max_missing_orientation=.05)
@@ -383,13 +393,13 @@ class MissingMouseQualityTests(unittest.TestCase):
 
     def test_tracking_settings_are_validated(self):
         config = load_default_config()
-        for name in ("max_tracking_gap_to_reject", "max_missing_orientation"):
+        for name in ("tracking_gap_rejection_seconds", "max_missing_orientation"):
             self.assertIsNone(config[name])
         validate_analysis_config(config | {
-            "max_tracking_gap_to_reject": 3, "max_missing_orientation": .2, "tracking_gap_warning_seconds": None,
+            "tracking_gap_rejection_seconds": 3, "max_missing_orientation": .2, "tracking_gap_warning_seconds": None,
             "centroid_reconstruction_seconds": 0, "tracking_check_fraction": 1})
         for name, values in {
-            "max_tracking_gap_to_reject": (0, -1, np.nan, True), "max_missing_orientation": (-.1, 20, True),
+            "tracking_gap_rejection_seconds": (0, -1, np.nan, True), "max_missing_orientation": (-.1, 20, True),
             "tracking_gap_warning_seconds": (-1, np.inf), "centroid_reconstruction_seconds": (-1, np.nan),
             "tracking_check_fraction": (0, 95, True),
         }.items():
