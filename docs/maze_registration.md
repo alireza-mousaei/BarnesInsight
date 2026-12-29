@@ -69,9 +69,10 @@ A fit passes the automatic checks when all of these hold:
    fits with every hole slightly beside the real one, which can still score
    high.
 3. **Matched holes**: at least `min_matching_holes_ratio` (default 0.60, or 60%)
-   of the model's holes match a detected hole (`matched_candidate_count`). The window labels a failure "Holes Unmatched".
-   It catches a model with more holes than the maze, such as `num_of_holes: 40`
-   on a 20-hole maze, where weak edges can pass as support for the extra holes.
+   of the model's holes match a detected hole (`matched_candidate_count`). The
+   window labels a failure "Holes Unmatched". It catches a model with more holes
+   than the maze, such as `num_of_holes: 40` on a 20-hole maze, where weak edges
+   can pass as support for the extra holes.
 
 These limits are set under `maze_registration:` in `project_config.yaml`. Each
 maze file keeps the limits and the verdict from when it was fitted, so new limits

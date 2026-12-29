@@ -67,7 +67,7 @@ jupyter lab
 ```
 
 The [installation guide](docs/installation.md) covers installation without
-Conda, supported platforms and running the tests.
+Conda, updating to a new version, supported platforms and running the tests.
 
 ## Analyze a project
 
@@ -98,10 +98,9 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    the project folder); add `recursive=True` to include subfolders. Every
    video needs its own file name, ignoring the extension and letter case,
    because all outputs are saved in the project folder under that name. Before
-   analyzing, open `project_config.yaml` and
-   set at least `num_of_holes`, `DLC_suffix`, the body-part lists and, to get
-   results in centimetres, `physical_maze_diameter`. See
-   [settings to check](#settings-to-check).
+   analyzing, open `project_config.yaml` and set at least `num_of_holes`,
+   `DLC_suffix`, the body-part lists and, to get results in centimetres,
+   `physical_maze_diameter`. See [settings to check](#settings-to-check).
 2. **Select the escape hole** by clicking it in a frame of each video.
 3. **Mark trial start and end** in a frame-accurate player. **Mouse entered
    the escape box** is ticked for you when the marked trial is shorter than 90%
@@ -120,8 +119,7 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    to reduce memory use. Right after each fit it saves an image of the
    fit, drawn on the image it was fitted on, to `run_reports/maze_qc/`, so you
    can check a batch at a glance while it runs. Fits marked `good` or
-   `acceptable_needs_review`
-   are used directly. Any other fit must be opened in the review window
+   `acceptable_needs_review` are used directly. Any other fit must be opened in the review window
    (`detect_mazes_gui`), corrected with Auto Fit or the handles, and saved; a
    fit that still scores below the threshold (90 by default) must be explicitly
    approved when saving, or the analysis will refuse it. The score is not
@@ -240,7 +238,8 @@ See [tuning settings with hand scores](docs/usage_reference.md#tuning-settings-w
 
 ## Documentation
 
-- [Installation](docs/installation.md): setup without Conda, platforms and tests.
+- [Installation](docs/installation.md): setup without Conda, updating, platforms
+  and tests.
 - [Usage reference](docs/usage_reference.md): all settings, output columns,
   resuming, warnings and reproducibility reports.
 - [Function reference](docs/function_reference.md): the Python functions and

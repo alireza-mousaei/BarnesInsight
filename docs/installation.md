@@ -1,9 +1,10 @@
 # Installation and platform checks
 
 Use Python **3.12**. The same pinned `requirements.txt` works on Windows
-x64, Ubuntu x64, and macOS 14 or newer on Apple silicon or Intel; pip selects the platform's
-wheel. Other Python versions and architectures are not covered by this setup.
-Run commands from the downloaded repository folder.
+x64, Ubuntu x64, and macOS 14 or newer on Apple silicon or Intel; pip selects
+the platform's wheel. Intel Macs are not part of the
+[test matrix](#github-actions). Other Python versions and architectures are not
+covered by this setup. Run commands from the downloaded repository folder.
 
 ## With Anaconda or Miniconda
 
@@ -18,6 +19,27 @@ jupyter lab
 
 Open `Analysis_workflow.ipynb` in Jupyter Lab. DeepLabCut itself is separate:
 this environment reads existing tracking CSV/H5 files without installing DLC.
+
+## Updating BarnesInsight
+
+After downloading a new version, install its requirements again, in the
+environment that Jupyter uses and from the new folder:
+
+```sh
+python -m pip install --only-binary=:all: -r requirements.txt
+```
+
+If you use `install.py` instead of Conda, run it again in the new folder. Then
+restart any open notebook kernel, or it keeps using the old code.
+
+Install the same pinned versions on every computer you use. Other versions can
+stop a step with an error or change results slightly: OpenCV 5, for example, can
+move a maze fit by a fraction of a pixel. Fit all mazes of a study with one
+version.
+
+An update does not change your projects. Your settings, selections and maze files
+are kept. The next `run_project` with resume scores every video again, because
+results record the toolkit version.
 
 ## Without Conda
 
@@ -47,8 +69,9 @@ python3.12 install.py
 .venv/bin/python -m jupyterlab
 ```
 
-`install.py` creates `.venv` beside the script, installs the shared requirements using wheels, and checks
-dependency consistency. It can be rerun to complete an interrupted installation.
+`install.py` creates `.venv` beside the script, installs the shared requirements
+using wheels, and checks dependency consistency. It can be rerun to complete an
+interrupted installation.
 It refuses to reuse an ordinary directory or an environment with a different
 Python minor version. `--environment /path/to/environment` chooses another
 location. Installing Python packages does not change project data or settings.

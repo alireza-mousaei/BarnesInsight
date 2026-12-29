@@ -35,8 +35,8 @@ is created or loaded.
   of [`default_project_config.yaml`](../default_project_config.yaml); any
   setting missing from it takes the default. A name that is not a setting,
   such as a misspelled one, is ignored with a warning. Saving from Python
-  (`save_project_config`) drops the comments and section headings, so edit the file by hand where
-  you can.
+  (`save_project_config`) drops the comments and section headings, so edit the
+  file by hand where you can.
 - **`video_config.csv`**: one row per video with `video` (path),
   `start_frame`, `end_frame`, `escape_box_coordinates` and `dlc_file`. Frame
   numbers count decoded frames from 0 and both ends are included; an
@@ -501,9 +501,10 @@ cannot be indexed exactly, previews fall back to OpenCV and a note says so.
 **Mouse entered the escape box** starts unticked, or from the saved `escaped`
 value. Once both ends are marked, it is ticked automatically when the trial is
 shorter than 90% of `max_trial_duration` (162 s for the default 180 s; change
-the 90% with `mouse_escaped_autocheck_fraction`), and an automatic tick is taken back if you then mark a longer trial. Untick it when
-the trial ended early without entry (for example, the recording stopped or the
-mouse found the hole but did not go in). Once you click the checkbox, your
+the 90% with `mouse_escaped_autocheck_fraction`), and an automatic tick is taken
+back if you then mark a longer trial. Untick it when the trial ended early
+without entry (for example, the recording stopped or the mouse found the hole
+but did not go in). Once you click the checkbox, your
 choice is kept. **Done** saves the bounds and this choice. **Abort labeling** is
 always available.
 

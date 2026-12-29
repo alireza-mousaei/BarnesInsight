@@ -679,7 +679,7 @@ class PerspectiveEditor(QMainWindow):
         self.crf_spin = QSpinBox()
         self.crf_spin.setRange(0, 51)
         self.crf_spin.setValue(14)
-        self.crf_spin.setToolTip("Lower = higher quality & larger file (0 = lossless, 14 = visually lossless, 18 = default).")
+        self.crf_spin.setToolTip("Lower = higher quality & larger file (0 = lossless, 14 = default, visually lossless).")
         export_form.addRow("H.264 CRF", self.crf_spin)
 
         self.interp_combo = QComboBox()

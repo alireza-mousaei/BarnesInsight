@@ -65,18 +65,18 @@ regularizers. Each fit was also restarted from the detected holes alone: the
 tilt that places the candidates on a circle was estimated, the holes were
 numbered in order around that circle, and a homography was fitted to them with
 RANSAC; the better-scoring result was kept. If the quality score (below) was
-under 95, the search was widened (refreshed candidates, escapes from local
-minima, further rim proposals and a second detection sensitivity) until 95 was
-reached or the options were exhausted.
+under **[95]**, the search was widened (refreshed candidates, escapes from local
+minima, further rim proposals and a second detection sensitivity) until this
+score was reached or the options were exhausted.
 (E) Finally, the homography was refitted to the detected hole centres alone
 (RANSAC, then least squares on the inliers; at least 60% of the holes had to
 agree). The rim was then located around this fit on the full-resolution image
 as the strongest brightness edge along each of 360 rays, within ±1.5% of the
 rim radius, and its median position gave the hole-ring radius of that video.
-This estimate replaced the configured ring radius of 0.88 only when the rim was
-found on at least 25% of the rays, its position varied by no more than 1.2% of
-the rim radius (interquartile range), and it lay within 0.08 of 0.88
-**[omit if `estimate_ring_radius` was false]**. The refit replaced the stage-C
+This estimate replaced the configured ring radius of **[0.88]** only when the rim
+was found on at least 25% of the rays, its position varied by no more than 1.2%
+of the rim radius (interquartile range), and it lay within 0.08 of the
+configured radius **[omit if `estimate_ring_radius` was false]**. The refit replaced the stage-C
 fit unless it ranked more than 0.5 points lower on the quality score or lost
 automatic acceptance.
 **[If used, (D) each opening was refined as a bounded five-parameter ellipse
@@ -228,6 +228,8 @@ used.
 | Registration | `estimate_ring_radius` | true | read the ring radius from each video (stage E) |
 | Registration | `use_background`, `background_method`, `background_samples` | true, median, 25 | background image for fitting |
 | Registration | `sensitivity` | 1.0 | edge and hole detection sensitivity (0.25–3) |
+| Registration | `optimize_template_radii` | false | also fit both radii freely |
+| Registration | `initial_diameter_px`, `initial_orientation_deg` | not set | optional starting hints |
 | Registration | `min_goodness_of_fit` | 90 | quality score needed for automatic acceptance |
 | Registration | `auto_fit_target` | 95 | quality score at which the search stops (`min_goodness_of_fit`, if higher) |
 | Registration | `hole_offset_tolerance` | 0.20 | hole radii; largest median offset for automatic acceptance |

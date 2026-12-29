@@ -78,10 +78,11 @@ table = workflow.create_video_config(project_path, *, video_folders=None, recurs
 `load_video_config` returns `video_config.csv` as a DataFrame with absolute
 video paths, creating the file if it is missing (`write_back=False` reads
 without writing). Columns: `video`, `start_frame`, `end_frame`,
-`escape_box_coordinates` (an `(x, y)` pixel position; `(0, 0)` means not yet
-selected), `dlc_file` (optional explicit pose file; a relative path is taken
-from the project folder) and, once trials are marked, `escaped`. An
-`end_frame` of 0 means the last frame. Loading checks that video names are
+`escape_box_coordinates` (an `(x, y)` pixel position, stored as text; `(0, 0)`
+means not yet selected), `dlc_file` (optional explicit pose file; a relative
+path is taken from the project folder) and, once trials are marked, `escaped`.
+An `end_frame` of 0 means the last frame. In your own scripts, turn the text
+into numbers with `ast.literal_eval`. Loading checks that video names are
 unique. `create_video_config` rebuilds the table from the videos in
 `video_folders`, as `init_project` does; resume keeps existing rows and
 appends new videos. `workflow.find_videos(folders, recursive=False)` returns
@@ -609,7 +610,7 @@ from video_timing import load_video_timing
 
 config = workflow.load_project_config(PROJECT_DIR)
 timing = load_video_timing(video_path, config)
-reg = reg_core.load_registration_json(reg_core.maze_json_path(video_path))
+reg = reg_core.load_registration_json(workflow.project_maze_json(PROJECT_DIR, video_path))
 reg_core.check_registration_approved(reg)
 
 frames = np.arange(end_frame + 1)            # earlier frames give the speed filter its history
@@ -657,9 +658,11 @@ scored, indices, timeline = bm.calculate_indices(
 )
 ```
 
-Here `total_frames` is the video's frame count (`timing.frame_count` in
-variable-rate mode), and `start_frame`, `end_frame` and `escape_xy` come from
-`video_config.csv`. Empty body-part lists in the configuration mean the
+Here `dlc_path` is the video's DLC file and `total_frames` its frame count
+(`timing.frame_count` in variable-rate mode). `start_frame`, `end_frame` and
+`escape_xy` come from `video_config.csv`: replace an `end_frame` of 0 with the
+last frame, and read `escape_xy` with
+`ast.literal_eval(row["escape_box_coordinates"])`. Empty body-part lists in the configuration mean the
 built-in groups `workflow.DEFAULT_ANTERIOR` and `workflow.DEFAULT_POSTERIOR`.
 
 | Function | Purpose |

@@ -1,6 +1,6 @@
 # Known limitations
 
-Updated 2026-12-27. Open issues to keep in mind when interpreting results. Usage
+Updated 2026-12-29. Open issues to keep in mind when interpreting results. Usage
 is described in the [README](README.md) and [docs](docs/usage_reference.md), and
 definitions in [METHODS.md](METHODS.md).
 
@@ -19,10 +19,11 @@ What exists: trials without any usable centroid pair are refused; `Notes`
 reports the share of frames in the middle 95% of the trial with a centroid pair
 after reconstruction; and a warning, also saved in `Notes`, flags gaps of more
 than 2 s with both centroids missing in that part. Projects can refuse trials
-with `tracking_gap_rejection_seconds` and `max_missing_orientation`, but both are off
-by default because no limits have been validated. Reconstructed positions count
-as tracked in all of these, so their share still needs an agreed quality-control
-rule, as do uncertain visits and the inclusion criteria for distance and speed.
+with `tracking_gap_rejection_seconds` and `max_missing_orientation`, but both are
+off by default because no limits have been validated. Reconstructed positions
+count as tracked in all of these, so their share still needs an agreed
+quality-control rule, as do uncertain visits and the inclusion criteria for
+distance and speed.
 
 ### Escape entry is the observer's judgement
 
@@ -32,8 +33,9 @@ detected from tracking: a mouse waiting at the hole and one that has just gone
 in look almost the same. It is recorded by the person marking the trial, with
 the **Mouse entered the escape box** checkbox, and reported as `Escaped`. The
 checkbox is ticked automatically when the marked trial is shorter than 90% of
-`max_trial_duration` (`mouse_escaped_autocheck_fraction`). That is a guess from the trial's length, so confirm it:
-untick it for a trial that ended early without entry.
+`max_trial_duration` (`mouse_escaped_autocheck_fraction`). That is a guess from
+the trial's length, so confirm it: untick it for a trial that ended early without
+entry.
 
 > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
 > yourself. Otherwise the trial is saved as not escaped.
@@ -67,7 +69,7 @@ including variable-rate videos and strongly oblique cameras.
 Hand scores are not a ground truth either: people differ, and one person's
 judgment can be biased or drift within a video. Settings tuned to them can copy
 those habits. The parameter screen is therefore an aid for choosing settings and
-should not decide them on its own. It has been tested on simulated videos only.
+should not decide them on its own. Its automated tests use simulated videos only.
 
 ## Software
 
