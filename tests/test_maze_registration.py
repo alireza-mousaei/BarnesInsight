@@ -38,6 +38,11 @@ def press(box: QMessageBox, label: str) -> None:
     next(b for b in box.buttons() if b.text().replace("&", "") == label).click()
 
 
+def asks_to_save_edits(box: QMessageBox) -> bool:
+    """Whether *box* is the unsaved-edits prompt. Qt gives message boxes no title on macOS."""
+    return box.text().startswith("Save your maze edits before ")
+
+
 def mark_as_passing(win: gui.MazeRegistrationWindow, accepted: bool = True) -> None:
     """Make the active maze look scored, so tests of saving need no real maze in the video."""
     win.result.quality.accepted = accepted
@@ -1242,7 +1247,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
         unexpected = []
 
         def answer(box):
-            if box.windowTitle() == "Unsaved Edits":
+            if asks_to_save_edits(box):
                 press(box, "Discard")
             else:
                 unexpected.append(box.text())
@@ -1775,7 +1780,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
 
             def answer(label):
                 def decide(box):
-                    self.assertEqual(box.windowTitle(), "Unsaved Edits")
+                    self.assertEqual(box.text(), "Save your maze edits before closing?")
                     prompts.append(box.informativeText())
                     press(box, label)
                 return mock.patch.object(QMessageBox, "exec", new=decide)
@@ -1832,7 +1837,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                     mark_as_passing(win, passes)
 
                 def decide(box):  # Save, then skip the fit with a low score.
-                    press(box, "Save" if box.windowTitle() == "Unsaved Edits" else "Cancel")
+                    press(box, "Save" if asks_to_save_edits(box) else "Cancel")
 
                 with mock.patch.object(QMessageBox, "exec", new=decide):
                     self.assertFalse(win.close())
@@ -1845,7 +1850,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
                 with mock.patch.object(core, "save_registration_json", side_effect=OSError("disk full")), \
                      mock.patch.object(QMessageBox, "warning") as warning, \
                      mock.patch.object(QMessageBox, "exec", new=lambda box: press(
-                         box, "Save" if box.windowTitle() == "Unsaved Edits" else "Approve for Analysis")):
+                         box, "Save" if asks_to_save_edits(box) else "Approve for Analysis")):
                     self.assertFalse(win.close())
                     wait_for_gui(lambda: win._save_worker is None)
                     self.assertIn("disk full", warning.call_args.args[-1])
@@ -1893,7 +1898,7 @@ class MazeRegistrationGuiTests(unittest.TestCase):
             before = path.read_bytes()
 
             def decide(box):
-                press(box, "Save" if box.windowTitle() == "Unsaved Edits" else "Approve for Analysis")
+                press(box, "Save" if asks_to_save_edits(box) else "Approve for Analysis")
 
             with mock.patch.object(QMessageBox, "exec", new=decide), \
                  mock.patch.object(gui.QFileDialog, "getSaveFileName", return_value=("", "")):
