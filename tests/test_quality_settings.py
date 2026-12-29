@@ -12,10 +12,17 @@ import numpy as np
 import pandas as pd
 import yaml
 
+import dlc_processing
 from dlc_processing import dlc_to_centroids, filter_dlc_detections, confidence_weight
-from project_config import DEFAULT_CONFIG_PATH, load_default_config, config_mapping, normalize_video_config
-from quality_checks import MissingMouseCoordinatesWarning, warn_missing_mouse_coordinates
-from tests.helpers import detections, maze
+from project_config import (
+    DEFAULT_CONFIG_PATH, KEYPOINT_WEIGHTINGS, UnknownSettingWarning, config_mapping, load_default_config,
+    normalize_video_config, validate_analysis_config,
+)
+from quality_checks import (
+    MissingMouseCoordinatesWarning, TrackingRejected, checked_frames, reject_poor_tracking, trial_quality_notes,
+    warn_missing_mouse_coordinates,
+)
+from tests.helpers import detections, maze, template_sections
 from video_timing import VideoTiming
 import workflow
 
@@ -46,13 +53,49 @@ class ConfigurationTests(unittest.TestCase):
             self.assertNotIn("dlc_sigmoid_k", loaded)
             self.assertTrue((project / workflow.VIDEO_CONFIG_FILE).exists())
 
+    def test_template_groups_every_setting_in_four_sections(self):
+        sections = template_sections()
+        self.assertEqual(list(sections), ["1. YOUR PROJECT", "2. SCORING", "3. ADVANCED", "4. WARNINGS AND DISPLAY"])
+        project, scoring, advanced, display = sections.values()
+        self.assertEqual([*project, *scoring, *advanced, *display], list(load_default_config()))
+        self.assertLessEqual({"DLC_suffix", "video_fps", "max_trial_duration", "physical_maze_diameter"}, set(project))
+        self.assertLessEqual({"hotspot_radius", "critical_angle", "min_visit_seconds"}, set(scoring))
+        self.assertIn("maze_registration", advanced)
+        self.assertIn("annotation_colors", display)
+
     def test_automatic_config_creation_preserves_comments_too(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
             workflow.load_project_config(project)
             text = (project / workflow.CONFIG_FILE).read_text()
-            self.assertIn('# Accepted-keypoint weights use the fixed, endpoint-normalized double sigmoid:', text)
+            self.assertIn('# Weight of an accepted keypoint with likelihood p;', text)
             self.assertIn('# Automatic geometric maze registration settings', text)
+
+    def test_misspelled_settings_warn_with_a_suggestion_and_use_the_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            path = project / workflow.CONFIG_FILE
+            path.write_text("critical_angel: 30\nhotspot_radius: 20\nzzz: 1\n"
+                            "maze_registration:\n  sensitivty: 2.0\n  hole_radius: 0.05\n")
+            with self.assertWarns(UnknownSettingWarning) as caught:
+                config = workflow.load_project_config(project)
+            message = str(caught.warning)
+            self.assertIn(str(path), message)
+            self.assertIn("'critical_angel' (did you mean 'critical_angle'?)", message)
+            self.assertIn("'maze_registration.sensitivty' (did you mean 'maze_registration.sensitivity'?)", message)
+            self.assertIn("unknown setting 'zzz';", message)
+            self.assertNotIn("hotspot_radius", message)
+            self.assertEqual((config["critical_angle"], config["hotspot_radius"]), (45, 20))
+            self.assertEqual(config["maze_registration"]["sensitivity"], 1.0)
+            self.assertEqual(config["maze_registration"]["hole_radius"], 0.05)
+
+            # Complete, partial and older files with only real settings do not warn.
+            for text in (DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"), "num_of_holes: 20\n", "toolkit_version: 0.9\n",
+                         "maze_registration: null\n"):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(text=text[:30]), warnings.catch_warnings():
+                    warnings.simplefilter("error", UnknownSettingWarning)
+                    workflow.load_project_config(project)
 
     def test_settings_require_a_mapping_and_preserve_metadata_without_migration(self):
         for settings in ([], "not a mapping", None):
@@ -141,6 +184,24 @@ class SigmoidCentroidTests(unittest.TestCase):
         self.assertGreater(confidence_weight(.20), 0)
         self.assertTrue(np.all(np.diff(confidence_weight(np.linspace(0, 1, 1001))) >= 0))
 
+    def test_weighting_setting_chooses_the_function_and_rejects_other_names(self):
+        self.assertEqual(set(dlc_processing.KEYPOINT_WEIGHTS), set(KEYPOINT_WEIGHTINGS))
+        data = detections({"nose": [[0, 0, .5]], "ear": [[30, 0, 1]], "hip": [[60, 0, 1]]})
+
+        def anterior(**settings):
+            return dlc_to_centroids(data, ["nose", "ear"], ["hip"], 0, 0, maze_df=maze([0]), **settings).iloc[0, 1]
+
+        self.assertAlmostEqual(anterior(keypoint_weighting="linear"), 30 / 1.5)
+        self.assertAlmostEqual(anterior(), 30 / (1 + float(confidence_weight(.5))))
+        self.assertEqual(anterior(), anterior(keypoint_weighting="double_sigmoid"))
+        config = load_default_config()
+        self.assertEqual(config["keypoint_weighting"], "double_sigmoid")
+        for value in ("sigmoid", "Linear", None, True):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "keypoint_weighting"):
+                validate_analysis_config(config | {"keypoint_weighting": value})
+        with self.assertRaisesRegex(ValueError, "keypoint_weighting"):
+            anterior(keypoint_weighting="sigmoid")
+
     def test_default_cutoff_and_sigmoid_calculate_the_expected_centroid(self):
         data = detections({"low": [[0, 0, .1999]], "boundary": [[10, 0, .2]],
                            "high": [[20, 0, .9]], "hip": [[30, 0, .9]]})
@@ -202,10 +263,10 @@ class MissingMouseQualityTests(unittest.TestCase):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.warn(data)
-            self.warn(lose_mouse(centroids(), 0, 69))  # Interior portion is exactly 2 seconds.
+            self.warn(lose_mouse(centroids(), 0, 44))  # The checked part is exactly 2 seconds.
         self.assertFalse(caught)
         with self.assertWarns(MissingMouseCoordinatesWarning):
-            self.warn(lose_mouse(centroids(), 0, 70))
+            self.warn(lose_mouse(centroids(), 0, 45))
 
     def test_one_missing_centroid_does_not_warn_and_missing_rows_do(self):
         data = lose_mouse(centroids(), 100, 500, ["Anterior_X", "Anterior_Y"])
@@ -248,6 +309,103 @@ class MissingMouseQualityTests(unittest.TestCase):
         missing = [w for w in caught if issubclass(w.category, MissingMouseCoordinatesWarning)]
         self.assertEqual(len(missing), 1)
         self.assertTrue(result.loc[20:45, ["Anterior_X", "Posterior_X"]].isna().all().all())
+
+    def test_coverage_is_checked_in_the_middle_of_the_trial_only(self):
+        # 1001 trial frames, 100 to 1100: the outer 2.5% (25 frames) at each end is ignored.
+        frames = np.arange(100, 1101)
+        whole = centroids(0, 1200)
+        self.assertEqual(trial_quality_notes(whole, frames), "n/a")
+        outside = lose_mouse(lose_mouse(whole, 0, 124), 1076, 1200)
+        self.assertEqual(trial_quality_notes(outside, frames), "n/a")
+        for lost in (125, 600, 1075):
+            with self.subTest(lost=lost):
+                notes = trial_quality_notes(lose_mouse(outside, lost, lost), frames)
+                self.assertIn("950/951 frames (99.9%) in the middle 95% of the trial", notes)
+        # One of the two centroids is not enough, and absent rows count as missing.
+        self.assertIn("949/951", trial_quality_notes(lose_mouse(whole, 300, 301, ["Anterior_X"]), frames))
+        self.assertIn("949/951", trial_quality_notes(whole[~whole.Frame.isin([300, 301])], frames))
+        # Tracking at the edges still counts as usable tracking.
+        notes = trial_quality_notes(lose_mouse(whole, 125, 1075), frames)
+        self.assertIn(" 0/951 ", notes)
+        self.assertNotIn("No usable", notes)
+
+    def test_one_setting_chooses_the_checked_part_for_every_tracking_check(self):
+        frames = np.arange(100, 1101)
+        for fraction, first, last in ((None, 125, 1075), (.95, 125, 1075), (.9, 150, 1050), (1, 100, 1100)):
+            with self.subTest(fraction=fraction):
+                checked = checked_frames(frames, fraction)
+                self.assertEqual((checked[0], checked[-1]), (first, last))
+                # Tracking lost just outside the checked part counts for no check, and just inside for all.
+                outside = lose_mouse(lose_mouse(centroids(100, 1100), 0, first - 1), last + 1, 1200)
+                inside = lose_mouse(outside, first, first)
+                options = dict(timing=VideoTiming(fps=10), tracking_check_fraction=fraction)
+                self.assertEqual(trial_quality_notes(outside, frames, tracking_check_fraction=fraction), "n/a")
+                self.assertIn(f"in the middle {100 * (fraction or .95):g}% of the trial",
+                              trial_quality_notes(inside, frames, tracking_check_fraction=fraction))
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    warn_missing_mouse_coordinates(outside, 100, 1100, max_seconds=0, **options)
+                with self.assertWarns(MissingMouseCoordinatesWarning):
+                    warn_missing_mouse_coordinates(inside, 100, 1100, max_seconds=0, **options)
+                limits = dict(max_gap_seconds=.01, max_missing_orientation=0, **options)
+                reject_poor_tracking(outside, 100, 1100, **limits)
+                with self.assertRaises(TrackingRejected):
+                    reject_poor_tracking(inside, 100, 1100, **limits)
+        # Short trials always keep a frame to check.
+        for length in range(1, 6):
+            self.assertGreater(len(checked_frames(np.arange(length), 1e-12)), 0)
+
+    def test_gap_warning_time_can_be_changed_or_turned_off(self):
+        tracks = {part: [[0 if part == "nose" else 10, 0, 0 if 20 <= frame < 30 else 1]
+                         for frame in range(101)] for part in ("nose", "hip")}
+        for setting, expected in (({}, 0), ({"tracking_gap_warning_seconds": 1}, 0),
+                                  ({"tracking_gap_warning_seconds": .9}, 1),
+                                  ({"tracking_gap_warning_seconds": None}, 0)):
+            with self.subTest(setting=setting), warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                dlc_to_centroids(detections(tracks), ["nose"], ["hip"], 0, 100, maze_df=maze(range(101)),
+                                 fps=10, **setting)
+                self.assertEqual(len(caught), expected)
+                if expected:
+                    self.assertIn("longer than 0.9 seconds", str(caught[0].message))
+
+    def test_trials_are_rejected_only_beyond_the_limits_that_are_set(self):
+        def reject(data, **limits):
+            reject_poor_tracking(data, 0, 1000, timing=VideoTiming(fps=10), **limits)
+
+        gap = lose_mouse(centroids(), 200, 249)  # 5 s, in 50 of the 951 checked frames.
+        reject(lose_mouse(centroids(), 0, 1000))  # No limits set.
+        reject(gap, max_gap_seconds=5, max_missing_orientation=50 / 951)
+        with self.assertRaisesRegex(TrackingRejected, r"5\.00 s in frames 200–249 \(tracking_gap_rejection_seconds is 4\.9\)"):
+            reject(gap, max_gap_seconds=4.9)
+        with self.assertRaisesRegex(TrackingRejected, r"50 of 951 frames \(5\.3%\).*max_missing_orientation is 0\.05"):
+            reject(gap, max_missing_orientation=.05)
+        # One centroid is a position but no orientation, so it is no gap.
+        one = lose_mouse(centroids(), 200, 249, ["Posterior_X", "Posterior_Y"])
+        reject(one, max_gap_seconds=.1)
+        with self.assertRaises(TrackingRejected):
+            reject(one, max_missing_orientation=.05)
+        # The longest gap decides, not the total.
+        reject(lose_mouse(lose_mouse(centroids(), 200, 229), 231, 260), max_gap_seconds=3)
+        both = lose_mouse(lose_mouse(centroids(), 300, 349, ["Anterior_X"]), 400, 440)
+        with self.assertRaisesRegex(TrackingRejected, "4.10 s in frames 400–440.*; 91 of 951"):
+            reject(both, max_gap_seconds=1, max_missing_orientation=0)
+
+    def test_tracking_settings_are_validated(self):
+        config = load_default_config()
+        for name in ("tracking_gap_rejection_seconds", "max_missing_orientation"):
+            self.assertIsNone(config[name])
+        validate_analysis_config(config | {
+            "tracking_gap_rejection_seconds": 3, "max_missing_orientation": .2, "tracking_gap_warning_seconds": None,
+            "centroid_reconstruction_seconds": 0, "tracking_check_fraction": 1})
+        for name, values in {
+            "tracking_gap_rejection_seconds": (0, -1, np.nan, True), "max_missing_orientation": (-.1, 20, True),
+            "tracking_gap_warning_seconds": (-1, np.inf), "centroid_reconstruction_seconds": (-1, np.nan),
+            "tracking_check_fraction": (0, 95, True),
+        }.items():
+            for value in values:
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
+                    validate_analysis_config(config | {name: value})
 
     def test_duplicate_centroid_frames_raise_without_deprecation_warning(self):
         data = pd.concat([centroids(end=20), centroids(end=0)], ignore_index=True)

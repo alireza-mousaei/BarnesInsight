@@ -52,7 +52,7 @@ The [methods](METHODS.md) give every definition and default value.
 - One DLC CSV or H5 file per video, for a single animal, with rows numbered by
   the original video frame.
 - The number of holes in your maze and the body-part names your DLC model uses.
-- Python 3.11 or 3.12 and FFmpeg.
+- Python 3.12 and FFmpeg.
 
 ## Install
 
@@ -60,14 +60,14 @@ With [Anaconda or Miniconda](https://docs.conda.io/), open a terminal in the
 downloaded repository folder and run:
 
 ```sh
-conda create -n barnesinsight -c conda-forge python=3.11 ffmpeg
+conda create -n barnesinsight -c conda-forge python=3.12 ffmpeg
 conda activate barnesinsight
 python -m pip install --only-binary=:all: -r requirements.txt
 jupyter lab
 ```
 
 The [installation guide](docs/installation.md) covers installation without
-Conda, supported platforms and running the tests.
+Conda, updating to a new version, supported platforms and running the tests.
 
 ## Analyze a project
 
@@ -98,25 +98,33 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    the project folder); add `recursive=True` to include subfolders. Every
    video needs its own file name, ignoring the extension and letter case,
    because all outputs are saved in the project folder under that name. Before
-   analyzing, open `project_config.yaml` and
-   set at least `num_of_holes`, `DLC_suffix`, the body-part lists and, to get
-   results in centimetres, `physical_maze_diameter`. See
-   [settings to check](#settings-to-check).
+   analyzing, open `project_config.yaml` and set at least `num_of_holes`,
+   `DLC_suffix`, the body-part lists and, to get results in centimetres,
+   `physical_maze_diameter`. See [settings to check](#settings-to-check).
 2. **Select the escape hole** by clicking it in a frame of each video.
-3. **Mark trial start and end** in a frame-accurate player. Untick **Mouse
-   entered the escape box** when a trial ended without entry; the answer is
+3. **Mark trial start and end** in a frame-accurate player. **Mouse entered
+   the escape box** is ticked for you when the marked trial is shorter than 90%
+   of `max_trial_duration` (change this with `mouse_escaped_autocheck_fraction`);
+   check it before clicking **Done** and correct it if needed. The answer is
    saved in an optional `escaped` column of `video_config.csv` and reported as
    `Escaped`. Projects without this column still work.
+
+   > **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+   > yourself. Otherwise the trial is saved as not escaped.
+
+   `run_project` warns about videos with neither a start nor an end marked and
+   scores them from their first frame.
 4. **Fit the maze.** `detect_mazes` processes up to two videos at a time and
    returns each fit's status and score in project order. Set `max_workers=1`
    to reduce memory use. Right after each fit it saves an image of the
    fit, drawn on the image it was fitted on, to `run_reports/maze_qc/`, so you
    can check a batch at a glance while it runs. Fits marked `good` or
-   `acceptable_needs_review`
-   are used directly. Any other fit must be opened in the review window
+   `acceptable_needs_review` are used directly. Any other fit must be opened in the review window
    (`detect_mazes_gui`), corrected with Auto Fit or the handles, and saved; a
-   fit that still scores below the threshold must be explicitly approved when
-   saving, or the analysis will refuse it. Saving in the window also updates
+   fit that still scores below the threshold (90 by default) must be explicitly
+   approved when saving, or the analysis will refuse it. The score is not
+   error-free: if the outline and every hole match the video, approve the fit
+   and it is used as it is. Saving in the window also updates
    the fit's image. Fits you save in the window are never overwritten by later
    automatic runs. Steps 2–4 can run in any order. See
    [maze registration](docs/maze_registration.md).
@@ -130,7 +138,8 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    every video with its saved maze file; it does not fit mazes itself, so a
    video without `<video>_maze.json` fails with a reminder to run step 4. A
    video that fails is recorded with its error, and the others are still
-   analyzed.
+   analyzed. A video file that cannot be found is skipped with a warning and
+   noted in the run report.
 6. **Make review videos** (`<video>_annotated.mp4`) showing the maze, the body
    centroids, scored visits and a running error count. Pass `whimsical=True`
    to `annotate_processed_videos` for [optional animations](docs/usage_reference.md#optional-animations)
@@ -156,7 +165,8 @@ All files are saved in the project folder, wherever the videos are stored.
 | `<video>_maze.json` | The fitted maze, its quality metrics and review status |
 | `<video>_annotated.mp4` | Review video (optional) |
 | `<video>_trajectory.png` | Trajectory figure (optional) |
-| `run_reports/run_*.json` and `.log` | Settings, inputs, software versions and outcome of each analysis run |
+| `parameter_screen/` | Your hand scores and the results of comparing the settings with them (optional) |
+| `run_reports/run_*.json` and `.log` | Settings, inputs, software versions and outcome of each analysis or review-video run |
 | `run_reports/maze_qc/<video>_maze_qc.png` | The current maze fit drawn on the image it was fitted on, with its status, score, review and the escape hole, saved after each fit |
 | `run_reports/maze_backups/` | Timestamped backups of replaced `<video>_maze.json` files (created only when overwriting an existing fit) |
 
@@ -187,7 +197,10 @@ files of several projects into `master_indices.csv`.
 ## Settings to check
 
 Every setting has a comment in `project_config.yaml`; the
-[usage reference](docs/usage_reference.md#settings) lists them all.
+[usage reference](docs/usage_reference.md#settings) lists them all. The file has
+four sections: set the first for every project, adjust the second to your videos,
+and leave the third alone unless something goes wrong. The fourth does not change
+the scores. These are the main settings of the first two:
 
 | Setting | Default | Check |
 | --- | --- | --- |
@@ -204,9 +217,29 @@ Pixel settings are in maze-plane pixels. These equal video pixels for an
 overhead camera, so they depend on resolution and zoom: check them whenever
 your camera setup changes.
 
+### Compare the settings with hand scores
+
+Optionally, score some of your videos by hand and see which values of
+`hotspot_radius`, `critical_angle`, `smoothing_window_seconds`,
+`max_gap_seconds` and `min_visit_seconds` agree best with you:
+
+1. `workflow.annotate_errors(PROJECT_DIR)` plays each video with the fitted maze
+   drawn on it, at 0.1× to 4× speed. Click a hole at the start of each visit;
+   the error is counted as reference, working or repetitive for you. You can
+   also type existing counts into a CSV file.
+2. [Parameter_screen.ipynb](Parameter_screen.ipynb) tests a range of values for
+   each setting, alone and in every combination, against those counts.
+
+> **This is an aid, not the deciding factor.** The screen can help you choose settings, but by no
+> means should it decide them for you. Its only reference is human scoring, and human judgment
+> can be biased and may not stay uniform even within one video.
+
+See [tuning settings with hand scores](docs/usage_reference.md#tuning-settings-with-hand-scores).
+
 ## Documentation
 
-- [Installation](docs/installation.md): setup without Conda, platforms and tests.
+- [Installation](docs/installation.md): setup without Conda, updating, platforms
+  and tests.
 - [Usage reference](docs/usage_reference.md): all settings, output columns,
   resuming, warnings and reproducibility reports.
 - [Function reference](docs/function_reference.md): the Python functions and

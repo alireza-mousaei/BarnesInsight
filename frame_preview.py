@@ -22,6 +22,8 @@ import threading
 import cv2
 import numpy as np
 
+from video_orientation import clockwise_rotation, open_upright_capture, upright
+
 CACHE_BUDGET_BYTES = 384 * 1024 * 1024
 OPENCV_FALLBACK_NOTE = (
     "Frame previews use OpenCV seeking for this file, which can show a neighbouring "
@@ -133,6 +135,7 @@ class PyAVFrameSource:
         if index is None:
             raise ValueError("Frame timestamps could not be indexed")
         self.index = index
+        self._rotation = clockwise_rotation(self.path)
         self._container = None
         self._stream = None
         self._frames = None
@@ -208,9 +211,8 @@ class PyAVFrameSource:
             if index == target:
                 return frame
 
-    @staticmethod
-    def to_rgb(frame):
-        return frame.to_ndarray(format="rgb24")
+    def to_rgb(self, frame):
+        return upright(frame.to_ndarray(format="rgb24"), self._rotation)
 
     @staticmethod
     def nbytes(frame):
@@ -234,12 +236,10 @@ class OpenCVFrameSource:
 
     def __init__(self, path):
         self.path = str(path)
-        self._cap = cv2.VideoCapture(self.path)
+        self._cap = open_upright_capture(self.path)
         if not self._cap.isOpened():
             self._cap.release()
             raise ValueError(f"Cannot open video: {self.path}")
-        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-            self._cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
         raw_count = self._cap.get(cv2.CAP_PROP_FRAME_COUNT)
         self._frame_count = (
             int(round(raw_count)) if raw_count is not None and math.isfinite(raw_count) and raw_count > 0 else None

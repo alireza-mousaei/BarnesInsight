@@ -17,6 +17,7 @@ import numpy as np
 
 import maze_registration_core as reg_core
 from output_files import atomic_output
+from video_orientation import open_upright_capture
 
 ESCAPE_COLOR = (60, 220, 60)       # BGR: escape-hole outline
 CLICK_COLOR = (255, 0, 255)        # BGR: the clicked escape-hole position
@@ -47,12 +48,10 @@ def registration_source_image(
     mode = str(source.get("source_mode") or "background")
     if mode == "frame":
         index = int(source.get("frame_index") or 0)
-        cap = cv2.VideoCapture(str(video_path))
+        cap = open_upright_capture(video_path)
         try:
             if not cap.isOpened():
                 raise ValueError(f"Cannot open video: {video_path}")
-            if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-                cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
             frame = _read_frame(cap, index, 0)
         finally:
             cap.release()
@@ -65,13 +64,11 @@ def registration_source_image(
         method = "median"
     sampled = [int(i) for i in source.get("sampled_frames") or []]
     if len(sampled) >= 3:
-        cap = cv2.VideoCapture(str(video_path))
+        cap = open_upright_capture(video_path)
         frames: list[np.ndarray] = []
         try:
             if not cap.isOpened():
                 raise ValueError(f"Cannot open video: {video_path}")
-            if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-                cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
             next_pos = 0
             for index in sampled:
                 frame = _read_frame(cap, index, next_pos)

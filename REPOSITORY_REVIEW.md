@@ -1,6 +1,6 @@
 # Known limitations
 
-Updated 2026-12-23. Open issues to keep in mind when interpreting results. Usage
+Updated 2026-12-29. Open issues to keep in mind when interpreting results. Usage
 is described in the [README](README.md) and [docs](docs/usage_reference.md), and
 definitions in [METHODS.md](METHODS.md).
 
@@ -16,12 +16,14 @@ consistent but wrong pose can pass the confidence filters and seed the speed
 filter.
 
 What exists: trials without any usable centroid pair are refused; `Notes`
-reports the share of trial frames with a centroid pair after reconstruction;
-and a warning flags gaps of more than 2 s with both centroids missing in the
-middle 90% of a trial. Many short gaps, one-centroid gaps and the share of
-reconstructed positions still need an agreed quality-control rule (observed
-versus reconstructed coverage, uncertain visits, and inclusion criteria for
-distance and speed).
+reports the share of frames in the middle 95% of the trial with a centroid pair
+after reconstruction; and a warning, also saved in `Notes`, flags gaps of more
+than 2 s with both centroids missing in that part. Projects can refuse trials
+with `tracking_gap_rejection_seconds` and `max_missing_orientation`, but both are
+off by default because no limits have been validated. Reconstructed positions
+count as tracked in all of these, so their share still needs an agreed
+quality-control rule, as do uncertain visits and the inclusion criteria for
+distance and speed.
 
 ### Escape entry is the observer's judgement
 
@@ -29,8 +31,16 @@ distance and speed).
 capped at `max_trial_duration`. Whether the mouse entered the escape box is not
 detected from tracking: a mouse waiting at the hole and one that has just gone
 in look almost the same. It is recorded by the person marking the trial, with
-the **Mouse entered the escape box** checkbox, and reported as `Escaped`. Use
-`Escaped` as the event indicator when treating the latency as censored. Two
+the **Mouse entered the escape box** checkbox, and reported as `Escaped`. The
+checkbox is ticked automatically when the marked trial is shorter than 90% of
+`max_trial_duration` (`mouse_escaped_autocheck_fraction`). That is a guess from
+the trial's length, so confirm it: untick it for a trial that ended early without
+entry.
+
+> **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+> yourself. Otherwise the trial is saved as not escaped.
+
+Use `Escaped` as the event indicator when treating the latency as censored. Two
 cases remain to watch: `Escaped` is `NaN` for trials marked before this option
 existed (fill the `escaped` column of `video_config.csv` by hand, or re-mark),
 and a trial capped before its marked end reports `Escaped` = `False`, with a
@@ -51,9 +61,15 @@ Maze registration was checked on median backgrounds from 372 videos of three
 setups (see [maze registration](docs/maze_registration.md#how-the-fit-works)),
 and the analysis is covered by synthetic tests. Hole visits, errors and
 latencies have not yet been compared with manual scoring on a labelled set of
-real recordings. A small set of representative, hand-scored videos should be
-kept and re-checked whenever scoring code changes, including variable-rate
-videos and strongly oblique cameras.
+real recordings. `workflow.annotate_errors` and `Parameter_screen.ipynb` let you
+make that comparison for your own videos. A small set of representative,
+hand-scored videos should be kept and re-checked whenever scoring code changes,
+including variable-rate videos and strongly oblique cameras.
+
+Hand scores are not a ground truth either: people differ, and one person's
+judgment can be biased or drift within a video. Settings tuned to them can copy
+those habits. The parameter screen is therefore an aid for choosing settings and
+should not decide them on its own. Its automated tests use simulated videos only.
 
 ## Software
 

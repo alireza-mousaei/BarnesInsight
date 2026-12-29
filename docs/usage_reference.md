@@ -15,6 +15,7 @@ manuscript see [METHODS.md](../METHODS.md).
 - [Reproducibility reports](#reproducibility-reports)
 - [Maze QC images](#maze-qc-images)
 - [Escape-hole selection and trial marking](#escape-hole-selection-and-trial-marking)
+- [Tuning settings with hand scores](#tuning-settings-with-hand-scores)
 - [Review videos](#review-videos)
 - [Trajectory figures](#trajectory-figures)
 
@@ -32,9 +33,10 @@ is created or loaded.
 
 - **`project_config.yaml`**: analysis settings. It starts as a commented copy
   of [`default_project_config.yaml`](../default_project_config.yaml); any
-  setting missing from it takes the default. Saving from Python
-  (`save_project_config`) drops the comments, so edit the file by hand where
-  you can.
+  setting missing from it takes the default. A name that is not a setting,
+  such as a misspelled one, is ignored with a warning. Saving from Python
+  (`save_project_config`) drops the comments and section headings, so edit the
+  file by hand where you can.
 - **`video_config.csv`**: one row per video with `video` (path),
   `start_frame`, `end_frame`, `escape_box_coordinates` and `dlc_file`. Frame
   numbers count decoded frames from 0 and both ends are included; an
@@ -45,6 +47,12 @@ is created or loaded.
   mouse entered the escape box (`True`/`False`; `yes`/`no` and `1`/`0` are also
   read, and an empty cell means not recorded). `mark_start_end` adds it the
   first time it saves a choice; files without it are read as before.
+
+**Rotated videos.** Phones and some cameras store frames sideways or upside
+down, with metadata that tells players how to turn them. Every step uses the
+upright frame, as DeepLabCut does, and exported videos are upright. A maze file
+fitted for such a video before version 1.0.1 used the stored frame; the
+analysis refuses it and asks you to fit that maze again.
 
 **Pose files.** Each video's DLC file is expected in the project folder as
 `<video name><DLC_suffix>.csv` (or `.h5`/`.hdf5`), unless `dlc_file` gives its
@@ -69,7 +77,17 @@ place.
 
 ## Settings
 
-All settings of `project_config.yaml`, with their defaults.
+All settings of `project_config.yaml`, with their defaults. The tables below are
+sorted by topic. The file itself has four sections, sorted by whether you should
+change the settings:
+
+1. **Your project**: set these before you analyze. They describe your videos,
+   maze and DeepLabCut model.
+2. **Scoring**: worth adjusting to your videos. They change the scores, so use
+   the same values for every group.
+3. **Advanced**: best left alone unless something goes wrong, such as poor maze
+   fits. They can change the scores.
+4. **Warnings and display**: change these freely. They do not change the scores.
 
 ### General and timing
 
@@ -81,6 +99,7 @@ All settings of `project_config.yaml`, with their defaults.
 | `frame_rate_mode` | `variable` | `variable`: each frame's time is its presentation timestamp in the file; `constant`: frame / `video_fps` |
 | `video_fps` | 30 | Frames per second, used only in constant mode (fractions allowed) |
 | `max_trial_duration` | 180 | Longest analyzed trial, in seconds after the start frame |
+| `mouse_escaped_autocheck_fraction` | 0.9 | When you mark a trial shorter than this fraction of `max_trial_duration`, **Mouse entered the escape box** is ticked for you; 0 never ticks it |
 | `physical_maze_diameter` | `null` | Platform diameter in cm; distances and speeds are reported in cm when set |
 | `save_all_generated_dataframes` | `false` | Also save `<video>_centroids.csv` |
 | `anterior_bodyparts` | `[]` | Head-side body parts; empty means snout, left_ear, right_ear, thorax |
@@ -104,6 +123,8 @@ saved frame numbers; check trial bounds after changing it.
 | `average_mouse_body_length` | 50 | Body length in maze-plane pixels, the unit for the next two settings |
 | `anatomical_coherence_body_lengths` | 1.5 | On frames with ≥ 3 remaining keypoints, reject keypoints farther than this many body lengths from their median; `null` disables |
 | `body_length_per_second_threshold` | 10 | Reject a keypoint whose move from its last accepted position implies a faster speed (500 maze-plane px/s by default) |
+| `keypoint_weighting` | `double_sigmoid` | How much each accepted keypoint counts in its centroid: `double_sigmoid` or `linear` |
+| `centroid_reconstruction_seconds` | 2 | Rebuild a missing centroid from a frame at most this many seconds away; 0 disables |
 
 Filters run in the order of the table, so a keypoint that jumps away from the
 body cannot become the reference for the speed filter. The speed filter uses
@@ -112,19 +133,53 @@ keypoints are averaged into an anterior and a posterior centroid, weighted by
 their likelihood `p`:
 
 ```text
-f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
-w(p) = (f(p) - f(0)) / (f(1) - f(0))   for p >= 0.20, otherwise 0
+double_sigmoid:  f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
+                 w(p) = (f(p) - f(0)) / (f(1) - f(0))   for p >= 0.20, otherwise 0
+linear:          w(p) = p
+
 centroid = sum(w(p) * xy) / sum(w(p))
 ```
 
-`expit(x) = 1 / (1 + exp(-x))`. This weighting is fixed in
-`dlc_processing.confidence_weight`. Raising `dlc_confidence_cutoff` rejects more
-points, but lowering it below 0.20 does not give weight to points below 0.20.
+`expit(x) = 1 / (1 + exp(-x))`. With `double_sigmoid`, the weight rises steeply
+around `p` = 0.75: a keypoint at 0.5 counts 23% as much as one at 1, and one at
+0.8 already counts 94%. With `linear`, these are 50% and 80%. Raising
+`dlc_confidence_cutoff` rejects more points in both cases. Lowering it below 0.20
+adds points only with `linear`, because `double_sigmoid` gives them no weight.
 
 When one centroid is missing on a frame, it is rebuilt from the other one with
-the anterior-to-posterior vector of the nearest frame (within 2 s; the earlier
-on ties) where both were observed. Rebuilt centroids are never used to rebuild
-others, and frames with both centroids missing stay missing.
+the anterior-to-posterior vector of the nearest frame where both were observed
+(within `centroid_reconstruction_seconds`; the earlier on ties). Rebuilt
+centroids are never used to rebuild others, and frames with both centroids
+missing stay missing.
+
+### Tracking quality checks
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `tracking_check_fraction` | 0.95 | Middle part of the trial that these checks look at. 0.95 leaves out the first and last 2.5% of its frames; 1 checks the whole trial |
+| `tracking_gap_warning_seconds` | 2 | Warn if both centroids are missing for longer than this in a row; `null` never warns |
+| `tracking_gap_rejection_seconds` | `null` | Refuse to score the trial if both centroids are missing for longer than this many seconds in a row; `null` never refuses |
+| `max_missing_orientation` | `null` | Refuse to score the trial if more than this fraction of the checked frames (0–1) lacks one or both centroids; `null` never refuses |
+
+The checks run after missing centroids are rebuilt. With one centroid the mouse's
+position is known but not its orientation, so the frame counts for
+`max_missing_orientation` and not as a gap. `tracking_check_fraction` also sets
+where the coverage note in `Notes` looks.
+
+**No trial is refused by default.** To exclude poorly tracked trials, choose the
+limits before you look at the results and use the same ones for every group. For
+example, this refuses trials with a gap of more than 5 s or without orientation
+on more than 20% of the frames:
+
+```yaml
+tracking_gap_rejection_seconds: 5
+max_missing_orientation: 0.2
+```
+
+A refused trial has no scores. Its reason is in the run report and in the `Notes`
+column of `all_indices.csv`, and `run_project` goes on with the other videos
+(unless you use `stop_on_error=True`). Files from an earlier analysis of that
+video stay in the folder, but its old scores are left out of the pooled tables.
 
 ### Hole visits
 
@@ -145,8 +200,12 @@ mean is ≥ 0.5), gaps are filled and short visits removed. If several holes are
 still active on one frame, the one with the smaller body angle wins, then the
 one with the shorter anterior distance; exact ties leave the frame unassigned
 and are reported in `Notes`. Visits shortened below `min_visit_seconds` by this
-step are removed without filling gaps again. The same final visits drive the
-errors, the `_merged.csv` flags, the event timeline and the review videos.
+step are removed without filling gaps again. If this leaves frames with no
+hole in the middle of a visit, the visit is rejoined when its hole was still
+active on all of those frames, so a neighbor that briefly wins an overlap does
+not turn one visit into two. A visit to another hole in between keeps them
+apart. The same final visits drive the errors, the `_merged.csv` flags, the
+event timeline and the review videos.
 
 ### Distances
 
@@ -185,10 +244,18 @@ explains when to change them.
 | `initial_orientation_deg` | `null` | Optional hint for the rotation of the hole pattern |
 | `optimize_template_radii` | `false` | Also fit `ring_radius` and `hole_radius` freely |
 | `refine_local` | `true` | Fit hole ellipses and check for [shape and radius outliers](maze_registration.md#how-the-hole-outlines-are-checked) |
-| `min_goodness_of_fit` | 95.0 | Quality score (0–100) needed for automatic acceptance |
+| `min_goodness_of_fit` | 90.0 | Quality score (0–100) needed for automatic acceptance |
+| `auto_fit_target` | 95.0 | Auto Fit keeps searching for a better fit until it reaches this score, or `min_goodness_of_fit` if that is higher |
+| `hole_offset_tolerance` | 0.20 | Largest median distance between fitted and detected holes for automatic acceptance, in hole radii |
+| `min_matching_holes_ratio` | 0.60 | Smallest fraction of the maze's holes that must match a detected hole for automatic acceptance |
 | `numbering_direction` | `clockwise` | Direction of hole numbers in the image |
 
 `ring_radius + hole_radius` may not exceed 1.08.
+
+Each maze file keeps the acceptance limits and the verdict from when it was
+fitted. New limits therefore apply to new fits, and to a saved fit once you
+adjust it or fit it again in the review window. There, **Min fit score** starts
+from the saved fit's own value.
 
 ### Reserved settings
 
@@ -346,24 +413,31 @@ function re-runs analysis or changes the source files.
 
 ## Warnings and notes
 
-These do not change the data or stop the analysis; most are also written to
+These do not change the data or stop the analysis. They are shown on the
+console, and those about a trial's tracking or scoring are also written to
 `Notes`.
 
 | Warning | When |
 | --- | --- |
 | Maze fit status note | The fit's status is not `good`, or it was approved by a person below the threshold |
 | `EscapeHoleMatchWarning` | The clicked escape position is farther than `max(2 × hole radius, ½ × closest hole spacing)` from the nearest hole |
-| `MissingMouseCoordinatesWarning` | Both centroids are missing for more than 2 s within the middle 90% of the trial |
-| Coverage note | Some trial frames lack a usable centroid pair (after reconstruction) |
+| `MissingMouseCoordinatesWarning` | Both centroids are missing for more than `tracking_gap_warning_seconds` (2 s) in a row within the middle 95% of the trial (`tracking_check_fraction`) |
+| Coverage note | Some frames in the same middle 95% of the trial, between its marked start and end, lack a usable centroid pair (after reconstruction) |
 | Ambiguous assignment note | Frames up to the first escape-hole visit where competing holes tied |
+| No trial marked | Neither the start nor the end of the trial was marked: it is scored from the first frame to the last, or up to `max_trial_duration` |
+| `MissingVideoWarning` | `run_project` or `annotate_processed_videos` did not find a video file. The video is skipped and recorded as `missing` in the run report |
+| `UnknownSettingWarning` | `project_config.yaml` has a name that is not a setting, often a misspelling. The closest setting name is suggested |
 
-A trial with no usable centroid pair at all, or a maze file that does not match
+A trial with no usable centroid pair at all, a trial beyond your
+[tracking limits](#tracking-quality-checks), or a maze file that does not match
 the video's size or `num_of_holes`, stops that video's analysis with an error.
 
 ## Reproducibility reports
 
 Each `run_project` call writes `run_reports/run_<time>.json` and a readable
-`.log`. They record:
+`.log`. So does each `annotate_processed_videos` call, with `kind` set to
+`annotation` and each video's outcome (completed, reused, skipped or missing).
+Analysis reports record:
 
 - the effective settings, the project YAML and `video_config.csv` as read;
 - for each video, the pose and maze files used (with content hashes), trial
@@ -424,10 +498,114 @@ Frames are decoded in the background: the frame number updates on every click,
 and when clicks come faster than frames decode only the newest one is shown.
 **Set Start**/**Set End** wait until a stepped frame is on screen. If the file
 cannot be indexed exactly, previews fall back to OpenCV and a note says so.
-**Mouse entered the escape box** is ticked by default, or set from the saved
-`escaped` value; untick it when the trial ended without entry (for example, the
-recording ended or the mouse found the hole but did not go in). **Done** saves
-the bounds and this choice. **Abort labeling** is always available.
+**Mouse entered the escape box** starts unticked, or from the saved `escaped`
+value. Once both ends are marked, it is ticked automatically when the trial is
+shorter than 90% of `max_trial_duration` (162 s for the default 180 s; change
+the 90% with `mouse_escaped_autocheck_fraction`), and an automatic tick is taken
+back if you then mark a longer trial. Untick it when the trial ended early
+without entry (for example, the recording stopped or the mouse found the hole
+but did not go in). Once you click the checkbox, your
+choice is kept. **Done** saves the bounds and this choice. **Abort labeling** is
+always available.
+
+> **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+> yourself. Otherwise the trial is saved as not escaped.
+
+The last 10% is what the default `mouse_escaped_autocheck_fraction` of 0.9 leaves.
+With 0.8, for example, watch the last 20%.
+
+## Tuning settings with hand scores
+
+`Parameter_screen.ipynb` compares the analysis with videos you scored yourself
+and shows how `hotspot_radius`, `critical_angle`, `smoothing_window_seconds`,
+`max_gap_seconds` and `min_visit_seconds` change the agreement. It doesn't
+change any setting or result.
+
+> **This is an aid, not the deciding factor.** The screen can help you choose settings, but by no
+> means should it decide them for you. Its only reference is human scoring, and human judgment
+> can be biased and may not stay uniform even within one video. Values that match the hand scores
+> better can still make the analysis less accurate. Check every change against the videos before
+> you adopt it.
+
+### Counting errors by hand
+
+`workflow.annotate_errors(PROJECT_DIR)` opens a player for each video, starting
+at the marked trial start with the fitted maze drawn on the video. The escape
+hole is green, holes you have marked are grey and all others are yellow. A hole
+stays grey while any visit to it is left in the list. Click a hole at the start
+of each visit. The click is counted with the same rules as in
+the analysis:
+
+| Click | Counted as |
+| --- | --- |
+| A hole that was not visited before | Reference error |
+| A visited hole, after another hole | Working error |
+| The hole that was visited last | Repetitive error |
+| The escape hole, for the first time | Escape hole found: sets the time to find it and ends the counting |
+| Anything after that | Not counted |
+
+The order of the visits in the video decides, not the order of your clicks. If
+you go back and add or delete a visit, the others are named again. Point at a
+hole to see its number and what a click would count as.
+
+| Control | Shortcut |
+| --- | --- |
+| Play or pause | Space |
+| Speed, 0.1× to 4× | Up and Down arrows |
+| Step one frame | Left and Right arrows |
+| Go to the trial start | Home |
+| Undo the last click | Ctrl+Z |
+| Delete the visits selected in the list | Delete |
+| Show or hide the maze (holes stay clickable) | M |
+
+Click a visit in the list to go to its frame. Playback pauses at the trial end.
+A click during playback is saved at the frame on screen, so pause or slow down
+when the time to find the escape hole must be exact. **Done** saves the video
+and opens the next one, **Skip video** leaves it as it was, and **Abort
+labeling** stops. If you never clicked the escape hole, **Done** asks whether the
+mouse really never visited it.
+
+A video needs its escape hole, trial bounds and an accepted or approved maze
+fit. Videos that aren't ready are listed and skipped. The analysis's own scores
+are never shown, so they can't influence yours.
+
+### The hand-score file
+
+`parameter_screen/hand_scores.csv` in the project folder has one row per video:
+
+| Column | Contents |
+| --- | --- |
+| `video` | File name, with or without its extension |
+| `animal` | Optional. Videos of the same animal are left out together when the screen checks its result on unseen videos. Without it, each video counts as a different animal and that check looks better than it should |
+| `Reference_error`, `Working_error`, `Repetitive_error` | Counts before the first visit to the escape hole |
+| `Time_to_find_escape_box` | Seconds from the marked start, or `never` |
+
+You can also fill it in by hand; `Parameter_screen.ipynb` creates it with your
+video names. Leave a cell blank if you didn't score it, and enter `0` for no
+errors. `Total_errors`, `Time_interacting_with_escape_box`,
+`Time_interacting_with_non_escape_holes` and `First_hole_angle_deviation` are
+used too if you add them. The annotation window fills in its four columns and
+keeps everything else.
+
+It also saves every visit you marked in `hand_scores_visits.csv` beside it, with
+its frame, time, hole, position and what it counted as.
+
+If some videos already have hand scores, `annotate_errors` asks what to do.
+Resume (`r`) opens only the videos without any. Overwrite (`y`) opens every video
+with no visits marked, so you count it again from zero. Its old counts and visits
+are replaced when you click **Done**; a video you skip keeps them.
+
+### Reading the result
+
+The notebook changes one setting at a time, then tests every combination. With
+that many combinations, one always fits a few videos well by chance. Therefore it
+also picks the settings without one animal and tests them on that animal: judge
+the tuning by that result. If your current values are among those that do about
+as well as the best, there is no reason to change them.
+
+The screen scores videos with the installed version of the toolkit and checks
+its scores against the normal analysis. Repeat it after an update that changes
+scoring.
 
 ## Review videos
 
@@ -443,23 +621,32 @@ to the workflow or single-video annotation functions. If NVENC cannot open,
 BarnesInsight uses libx264. Changing this setting invalidates an annotation
 on resume.
 
-Colors (RGB):
+Set the colors under `annotation_colors:` in `project_config.yaml`, each as
+`[red, green, blue]` from 0 to 255:
 
-| Element | Color |
-| --- | --- |
-| Escape hole, not being visited | `(8, 103, 0)` |
-| Any hole being visited | `(20, 255, 0)` |
-| Other hole, not yet visited | `(226, 202, 0)` |
-| Other hole, visited before | `(113, 113, 113)` |
-| Maze rim | `(0, 176, 200)` |
-| Anterior centroid | `(0, 255, 198)` |
-| Posterior centroid | `(236, 0, 255)` |
+| Setting | Default | Element |
+| --- | --- | --- |
+| `maze_outline` | `[0, 176, 200]` | Maze rim |
+| `escape_hole` | `[8, 103, 0]` | Escape hole, not being visited |
+| `active_hole` | `[20, 255, 0]` | Any hole being visited |
+| `unexplored_hole` | `[226, 202, 0]` | Other hole, not yet visited |
+| `explored_hole` | `[113, 113, 113]` | Other hole, visited before |
+| `anterior_centroid` | `[0, 255, 198]` | Front of the mouse |
+| `posterior_centroid` | `[236, 0, 255]` | Back of the mouse |
+| `reference_error` | `[250, 249, 239]` | Reference errors, on the scoreboard and as `+1` |
+| `working_error` | `[255, 91, 111]` | Working errors, same places |
+| `repetitive_error` | `[255, 160, 45]` | Repetitive errors, same places |
+| `escape_found` | `[89, 236, 202]` | "Escape hole found!" on the scoreboard |
+
+Colors you leave out keep their defaults. After changing one, run
+`annotate_processed_videos` again: resume renders the videos anew, and
+`run_project` does not score them again.
 
 With `show_live_indices=True` (the default), a box in the lower left shows the
 running error counts from `_event_timeline.csv` (zero before the trial, final
-values after it). Reference errors appear in white, working errors in red
-and repetitive errors in orange. The mint "Escape hole found!" message
-appears from the first accepted escape-hole visit on.
+values after it). By default, reference errors appear in white, working errors
+in red and repetitive errors in orange. The "Escape hole found!" message, in
+mint, appears from the first accepted escape-hole visit on.
 
 ### Optional animations
 
@@ -468,8 +655,7 @@ workflow.annotate_processed_videos(PROJECT_DIR, whimsical=True)
 ```
 
 Each scored visit to an incorrect hole triggers one floating `+1` in the
-matching scoreboard color (white for reference, red for working, orange for
-repetitive). The marker starts near the
+matching scoreboard color. The marker starts near the
 tracked front of the mouse. If that point is missing, BarnesInsight tries
 the visited hole, then the rear tracking point. A party popper appears once
 when the mouse first finds the escape hole, even if it never enters the box.

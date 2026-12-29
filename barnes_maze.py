@@ -299,6 +299,53 @@ def _remove_short_events_seconds(arr: np.ndarray, times: np.ndarray, end_times: 
     return out
 
 
+def _rejoin_split_visits(visits: pd.DataFrame, candidates: pd.DataFrame) -> pd.DataFrame:
+    """Rejoin two visits to one hole that an overlap split without another visit in between.
+
+    *candidates* are the cleaned traces before overlaps were resolved, and
+    *visits* the final ones. A neighbor can win part of an overlap and then be
+    dropped as too short, which leaves frames with no hole in the middle of a
+    visit. So can a tie, or lost tracking while two holes are active. The frames
+    are given back when the hole met its own criteria on all of them. Any visit
+    to another hole in between keeps the two visits apart.
+    """
+    rejoined = visits.copy()
+    unassigned = visits.sum(axis=1).to_numpy() == 0
+    for c in visits.columns:
+        arr = visits[c].to_numpy(dtype=int, copy=True)
+        free = unassigned & (candidates[c].to_numpy() == 1)
+        changes = np.diff(np.r_[0, arr, 0])
+        starts = np.flatnonzero(changes == 1)
+        stops = np.flatnonzero(changes == -1)
+        for stop, start in zip(stops[:-1], starts[1:]):
+            if free[stop:start].all():
+                arr[stop:start] = 1
+        rejoined[c] = arr
+    return rejoined
+
+
+def classify_visits(holes, escape_hole):
+    """Name the error of each visit, from the visited holes in order.
+
+    A first visit to a hole is a ``Reference_error``, going back to the hole
+    that was visited last a ``Repetitive_error``, and any other return a
+    ``Working_error``. Errors count only until the escape hole is found: its
+    first visit and all later visits are ``None``. The analysis and the manual
+    annotator both use these rules.
+    """
+    kinds, seen, previous = [], set(), None
+    for hole in holes:
+        if hole == escape_hole or escape_hole in seen:
+            kinds.append(None)
+        elif hole not in seen:
+            kinds.append('Reference_error')
+        else:
+            kinds.append('Repetitive_error' if hole == previous else 'Working_error')
+        seen.add(hole)
+        previous = hole
+    return kinds
+
+
 def _smooth_trajectory(coords: np.ndarray, times: np.ndarray, window_seconds: float | None) -> np.ndarray:
     """Optional light time-aware denoising before path-length & speed integration.
 
@@ -377,6 +424,7 @@ def calculate_indices(
     timing: VideoTiming | None = None,
     return_event_timeline: bool = False,
     trajectory_smoothing_seconds: float | None = None,
+    tracking_check_fraction: float | None = None,
 ):
     """
     Calculate reference, working, and repetitive errors on a trial as mutually
@@ -388,6 +436,8 @@ def calculate_indices(
       2) Removing interactions shorter than min_visit_seconds
       3) Resolving overlaps by smaller body angle, then shorter anterior distance
       4) Removing newly shortened events, without refilling gaps
+      5) Rejoining two visits to one hole when no hole was assigned in between
+         and that hole stayed active there after steps 1-2
 
     Distance and speed calibration:
       Coordinates must be metric, i.e. the same scale everywhere on the maze.
@@ -486,12 +536,18 @@ def calculate_indices(
 
     # Independent smoothing/gap filling can activate several holes on one frame.
     # Resolve those overlaps before extracting visits or locating escape, then
-    # remove bouts shortened by arbitration. Do not refill gaps after this step.
-    smooth, ambiguous_frames = _resolve_hole_overlaps(smooth, trial)
+    # remove bouts shortened by arbitration. Do not refill gaps after this step:
+    # that could cover a real visit to another hole. Only rejoin a visit across
+    # frames that no hole ended up with.
+    candidates = smooth
+    smooth, ambiguous_frames = _resolve_hole_overlaps(candidates, trial)
     for c in smooth.columns:
         smooth[c] = _remove_short_events_seconds(
             smooth[c].to_numpy(dtype=int), full_times, end_times, min_visit_seconds,
         )
+    smooth = _rejoin_split_visits(smooth, candidates)
+    unassigned = smooth.loc[ambiguous_frames].sum(axis=1).to_numpy() == 0
+    ambiguous_frames = ambiguous_frames[unassigned]
 
     # 5) Extract "events" = contiguous runs of 1's for each cluster
     events = []  # list of (cluster, start_frame, end_frame)
@@ -525,21 +581,16 @@ def calculate_indices(
 
     quality_notes = trial_quality_notes(
         df_out, full_frames, ambiguous_frames=ambiguous_frames[ambiguous_frames <= escape_start],
+        tracking_check_fraction=tracking_check_fraction,
     )
 
     # 7) Classify the same ordered visits for both the scoreboard and totals.
     # The exclusive trace defines the same visits for scoring and annotations.
     error_columns = ['Reference_error', 'Working_error', 'Repetitive_error']
     increments = np.zeros((len(full_frames), 3), dtype=np.int64)
-    seen = set()
-    previous = None
-    for c, sf, ef in considered:
-        repetitive = int(previous is not None and c == previous)
-        working = int(c in seen and not repetitive)
-        reference = int(c not in seen)
-        increments[sf - start_frame] += (reference, working, repetitive)
-        seen.add(c)
-        previous = c
+    kinds = classify_visits([c for c, _sf, _ef in considered], escape_box_cluster)
+    for (_c, sf, _ef), kind in zip(considered, kinds):
+        increments[sf - start_frame, error_columns.index(kind)] += 1
     cumulative = increments.cumsum(axis=0)
     event_timeline = pd.DataFrame(cumulative, columns=error_columns)
     event_timeline.insert(0, 'Frame', full_frames)

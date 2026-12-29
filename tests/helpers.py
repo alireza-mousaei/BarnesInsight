@@ -107,6 +107,16 @@ def interaction_events(events, frames=30):
     return pd.concat(tables, ignore_index=True)
 
 
+def template_sections():
+    """The settings under each ===== heading of default_project_config.yaml."""
+    import re
+    import yaml
+    from project_config import DEFAULT_CONFIG_PATH
+
+    parts = re.split(r"^# =+\n# (\d\. .+)\n(?:# .+\n)+?# =+\n", DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"), flags=re.M)
+    return {title: list(yaml.safe_load(body)) for title, body in zip(parts[1::2], parts[2::2])}
+
+
 def review_geometry(frames):
     rows = []
     for frame in frames:
@@ -127,7 +137,7 @@ def make_video(path, frames=8):
     writer.release()
 
 
-def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, color_fn=None):
+def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, color_fn=None, config=None):
     """Render through the real annotation loop while capturing frames and scores."""
     import annotate_video as annotation
     from video_timing import VideoTiming
@@ -138,10 +148,10 @@ def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, co
     writer.write.side_effect = lambda frame, seconds: images.append(frame.copy())
     draw = annotation._draw_live_indices
 
-    def record(frame, values, escape_found=False):
+    def record(frame, values, escape_found=False, colors=annotation.DEFAULT_COLORS):
         counts.append(np.asarray(values).tolist())
         statuses.append(escape_found)
-        draw(frame, values, escape_found=escape_found)
+        draw(frame, values, escape_found=escape_found, colors=colors)
 
     with patch.object(annotation, '_load_video', return_value=(container, stream, 640, 480, 20, frame_count)), \
          patch.object(annotation, 'decoded_frames', return_value=iter(frames)), \
@@ -151,5 +161,5 @@ def render_annotation_frames(data, timeline=None, frame_count=8, timing=None, co
          patch.object(annotation, '_draw_live_indices', side_effect=record):
         annotation._annotate_video('input.avi', data, 'output.mp4',
                                    color_fn or annotation._annotation_color,
-                                   lambda row: None, '_test', event_timeline=timeline)
+                                   lambda row: None, '_test', event_timeline=timeline, config=config)
     return images, counts, statuses

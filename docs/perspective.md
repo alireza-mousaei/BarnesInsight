@@ -15,7 +15,7 @@ automatic fit does not support.
 
 ## Install and run
 
-Use Python 3.11 or 3.12. In the Python environment where you want to run it:
+Use Python 3.12. In the Python environment where you want to run it:
 
 ```bash
 python -m pip install --only-binary=:all: -r requirements.txt
@@ -138,9 +138,10 @@ python barnes_perspective.py "another_video.mp4" --calibration "correction.json"
 
 Reuse it only when the camera **and maze** have the same position, orientation,
 framing, and video dimensions. Matching dimensions are checked automatically;
-matching camera/maze placement still needs a visual check. The editor works on
-raw decoded pixel orientation, rather than automatically applying rotation
-metadata from phone videos.
+matching camera/maze placement still needs a visual check. Videos with
+rotation metadata, such as phone recordings, are shown, corrected and exported
+upright, in the orientation DeepLabCut tracks them. A correction made for such
+a video before version 1.0.1 is refused; make it again.
 
 ### Existing DLC CSV
 

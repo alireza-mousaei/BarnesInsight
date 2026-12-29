@@ -171,6 +171,7 @@ class TimelineWorkflowTests(unittest.TestCase):
             video = project / "trial.v1.avi"
             pd.DataFrame([dict(video=video.name)]).to_csv(project / workflow.VIDEO_CONFIG_FILE, index=False)
             workflow.save_project_config(project, workflow.load_default_config())
+            video.touch()
             (project / "trial.v1_merged.csv").touch()
             with patch.object(annotate_video, "annotate_video_with_csv", return_value="annotated.mp4") as render:
                 workflow.annotate_processed_videos(str(project))

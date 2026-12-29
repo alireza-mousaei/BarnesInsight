@@ -47,6 +47,8 @@ from project_config import (
     DEFAULT_CONFIG_PATH,
     LabelingAborted,
     VIDEO_EXTENSIONS,
+    UnknownSettingWarning,
+    annotation_colors,
     config_mapping,
     duplicate_video_names,
     escaped_flag,
@@ -56,12 +58,18 @@ from project_config import (
     nonnegative_int,
     normalize_video_config,
     trial_end_frame,
+    unknown_settings,
     validate_analysis_config,
     validate_frame_rate_mode,
     validate_maze_config,
     video_name_key,
 )
+from quality_checks import (
+    AnalysisQualityWarning, EscapeHoleMatchWarning, MissingMouseCoordinatesWarning, MissingVideoWarning,
+    reject_poor_tracking,
+)
 from reproducibility import ProjectRunReport, input_details, json_snapshot
+from video_orientation import open_upright_capture
 from video_timing import load_video_timing
 from workflow_results import (
     combine_all_indices_csv,
@@ -182,7 +190,8 @@ def load_project_config(project_path: Path) -> dict:
     """Return the project's settings as a dictionary.
 
     Settings in ``project_config.yaml`` are merged over the toolkit defaults,
-    so any setting missing from the file takes its default value. If the
+    so any setting missing from the file takes its default value. Names that
+    are not settings, such as misspelled ones, give a warning. If the
     project has no ``project_config.yaml`` yet, a commented copy of
     ``default_project_config.yaml`` is written there first.
     """
@@ -192,6 +201,13 @@ def load_project_config(project_path: Path) -> dict:
             data = yaml.safe_load(fh) or {}
         data = config_mapping(data)
         config = copy.deepcopy(load_default_config())
+        unknown = unknown_settings(data, config)
+        if unknown:
+            warnings.warn(
+                f"{cfg_path}: ignored {'; '.join(unknown)}. Settings missing from the file use "
+                "their default values.",
+                UnknownSettingWarning, stacklevel=2,
+            )
         merge_dict(config, data)
     else:
         config = copy.deepcopy(load_default_config())
@@ -345,13 +361,11 @@ def init_project(
 # ---------------------------------------------------------------------------
 
 def _read_video_metadata(video_path: Path) -> tuple[Optional[tuple[int, int]], Optional[float], int]:
-    """Read (width, height), fps, and reported frame count without decoding the whole video."""
-    cap = cv2.VideoCapture(str(video_path))
+    """Read upright (width, height), fps, and reported frame count without decoding the whole video."""
+    cap = open_upright_capture(video_path)
     try:
         if not cap.isOpened():
             return None, None, 0
-        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
         width = int(round(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0))
         height = int(round(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0))
         fps_raw = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
@@ -507,12 +521,10 @@ def detect_maze_for_video(
             "method": "headless_auto_registration",
         }
     else:
-        cap = cv2.VideoCapture(str(video))
+        cap = open_upright_capture(video)
         try:
             if not cap.isOpened():
                 raise ValueError(f"Cannot open video: {video}")
-            if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-                cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
             ok, img = cap.read()
         finally:
             cap.release()
@@ -619,7 +631,9 @@ def save_maze_qc(
         import maze_qc
 
         if result is None:
-            result = reg_core.load_registration_json(project_maze_json(project_path, video))
+            maze_file = project_maze_json(project_path, video)
+            reg_core.require_upright_registration(maze_file, video)
+            result = reg_core.load_registration_json(maze_file)
         click = (_escape_click_for(project_path, video) if _escape_coordinates is None
                  else _escape_click(_escape_coordinates))
         escape_hole = None
@@ -675,6 +689,7 @@ def _detection_row(video_file, json_dest, expected_holes, result=None, **fields)
 
 
 def _load_saved_detection(json_dest: Path, video_file: Path, expected_holes: int):
+    reg_core.require_upright_registration(json_dest, video_file)
     loaded = reg_core.load_registration_json(json_dest)
     size, _fps, _fc = _read_video_metadata(video_file)
     if loaded.template.num_holes != expected_holes:
@@ -964,6 +979,7 @@ def _analysis_state(
             "maze_plane.py",
             "maze_registration_core.py",
             "quality_checks.py",
+            "video_orientation.py",
             "video_timing.py",
         )
     ]
@@ -973,7 +989,9 @@ def _analysis_state(
         else save_intermediate
     )
     settings = dict(
-        config=config,
+        # Changing one of these does not change the scores.
+        config={key: value for key, value in config.items()
+                if key not in ("annotation_colors", "mouse_escaped_autocheck_fraction")},
         start=start,
         end=end,
         coords=list(coords),
@@ -1243,20 +1261,27 @@ def recognize_maze_and_process(
         maze_file=str(resolved_maze_json.resolve()),
     )
 
-    from quality_checks import EscapeHoleMatchWarning
-
     extra_notes: list[str] = []
+    if _trial_not_marked(requested_bounds["start_frame"], requested_bounds["end_frame"]):
+        note = (
+            "No trial start or end was marked: scored from the first frame to the last, or up to "
+            f"max_trial_duration ({config['max_trial_duration']} s)."
+        )
+        extra_notes.append(note)
+        if _run_context is None:  # run_project() warns once for all its videos.
+            warnings.warn(f"{input_video.name}: {note}", AnalysisQualityWarning, stacklevel=2)
 
     def _capture_notes(func, *args, **kwargs):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             result = func(*args, **kwargs)
         for item in caught:
-            if issubclass(item.category, EscapeHoleMatchWarning):
+            if issubclass(item.category, (EscapeHoleMatchWarning, MissingMouseCoordinatesWarning)):
                 extra_notes.append(str(item.message))
             warnings.warn(item.message, item.category, stacklevel=3)
         return result
 
+    reg_core.require_upright_registration(resolved_maze_json, input_video)
     reg_result = reg_core.load_registration_json(resolved_maze_json)
     extra_notes.extend(
         reg_core.check_registration_approved(reg_result, label=resolved_maze_json.name)
@@ -1299,7 +1324,8 @@ def recognize_maze_and_process(
         num_of_holes=config["num_of_holes"],
     )
     analysis_parameters["escape_box_cluster"] = int(escape_box_cluster)
-    centroids_plane = bm.dlc_to_centroids(
+    centroids_plane = _capture_notes(
+        bm.dlc_to_centroids,
         maze_plane.rectify_keypoints(dlc_df, plane),
         anterior,
         posterior,
@@ -1308,14 +1334,27 @@ def recognize_maze_and_process(
         maze_df=plane_maze_df,
         maze_buffer_zone=config["maze_buffer_zone"],
         dlc_confidence_cutoff=config["dlc_confidence_cutoff"],
+        keypoint_weighting=config["keypoint_weighting"],
         average_mouse_body_length=config["average_mouse_body_length"],
         body_length_per_second_threshold=config["body_length_per_second_threshold"],
         anatomical_coherence_body_lengths=config.get("anatomical_coherence_body_lengths"),
+        centroid_reconstruction_seconds=config["centroid_reconstruction_seconds"],
+        tracking_gap_warning_seconds=config["tracking_gap_warning_seconds"],
+        tracking_check_fraction=config["tracking_check_fraction"],
         timing=timing,
     )
     centroids_df = maze_plane.centroids_for_export(centroids_plane, plane)
     if save_intermediate:
         write_csv(centroids_df, outputs["centroids"], index=False)
+    reject_poor_tracking(
+        centroids_plane,
+        start_frame,
+        end_frame,
+        timing=timing,
+        max_gap_seconds=config["tracking_gap_rejection_seconds"],
+        max_missing_orientation=config["max_missing_orientation"],
+        tracking_check_fraction=config["tracking_check_fraction"],
+    )
 
     merged_plane = bm.merge_and_calculate_distances(
         plane_maze_df,
@@ -1360,6 +1399,7 @@ def recognize_maze_and_process(
         timing=timing,
         return_event_timeline=True,
         trajectory_smoothing_seconds=config.get("trajectory_smoothing_seconds"),
+        tracking_check_fraction=config["tracking_check_fraction"],
     )
     merged_df = maze_plane.table_to_image(merged_plane, image_template, plane)
     merged_df_final = maze_plane.table_to_image(merged_final_plane, image_template, plane)
@@ -1403,6 +1443,29 @@ def recognize_maze_and_process(
     return maze_df, centroids_df, merged_df_final, merged_df, indices
 
 
+def _trial_not_marked(start, end) -> bool:
+    """True when neither the first nor the last frame of the trial is set (0 or empty)."""
+    return all(value is None or pd.isna(value) or value == 0 for value in (start, end))
+
+
+def _warn_missing_videos(videos: Iterable[Path]) -> None:
+    """Warn once, on behalf of the calling batch step, about videos that do not exist."""
+    missing = [str(video) for video in videos if not video.exists()]
+    if missing:
+        warnings.warn(
+            f"{len(missing)} video(s) not found and skipped: {', '.join(missing)}. Check the "
+            f"'video' column of {VIDEO_CONFIG_FILE}.",
+            MissingVideoWarning, stacklevel=3,
+        )
+
+
+def _report_missing_video(report, position, video_file) -> None:
+    report.update_video(
+        position, "missing", note="Video file not found; skipped.",
+        input_files={"video": input_details(video_file)},
+    )
+
+
 def create_reproducibility_report(path: str, *, config=None, video_config=None) -> Path:
     """Save a current-settings snapshot and environment inventory, without analysis.
 
@@ -1438,7 +1501,9 @@ def run_project(
     Each video is analyzed with its saved ``<video>_maze.json``. The maze is
     not fitted here: run :func:`detect_mazes` or :func:`detect_mazes_gui`
     first. Videos without a maze file are listed before the run starts and
-    then fail with :class:`MissingMazeFileError`.
+    then fail with :class:`MissingMazeFileError`. Missing videos are skipped,
+    and videos without a marked trial are scored from their first frame; both
+    give a warning.
 
     A video that fails (for example, a missing maze file or an unapproved
     below-threshold maze fit) is recorded in the run report and in
@@ -1473,6 +1538,18 @@ def run_project(
             f"{', '.join(without_maze)}. Fit the maze first with "
             "workflow.detect_mazes(PROJECT_DIR) or workflow.detect_mazes_gui(PROJECT_DIR)."
         )
+    _warn_missing_videos(videos)
+    unmarked = [
+        video.name for video, start, end in zip(videos, video_cfg["start_frame"], video_cfg["end_frame"])
+        if video.exists() and _trial_not_marked(start, end)
+    ]
+    if unmarked:
+        warnings.warn(
+            f"No trial start or end is marked for {len(unmarked)} video(s): {', '.join(unmarked)}. "
+            "They are scored from the first frame to the last, or up to max_trial_duration "
+            f"({config['max_trial_duration']} s). Mark them with workflow.mark_start_end(PROJECT_DIR).",
+            AnalysisQualityWarning, stacklevel=2,
+        )
     report = ProjectRunReport(
         project_path,
         config,
@@ -1489,21 +1566,9 @@ def run_project(
             project_path, config, video_cfg, action, report, stop_on_error=stop_on_error,
         )
     except BaseException as exc:
-        error = _error_details(exc)
-        try:
-            if report.active is not None:
-                _record_video_failure(report, report.active, exc, error)
-            report.finish("failed" if isinstance(exc, Exception) else "interrupted", error)
-        except Exception as report_error:
-            warnings.warn(f"Could not finalize the run report: {report_error}", RuntimeWarning)
+        _finish_failed_report(report, exc)
         raise
-    if failures:
-        status = "completed_with_failures"
-    elif any(row["status"] == "missing" for row in report.data["videos"]):
-        status = "completed_with_skips"
-    else:
-        status = "completed"
-    report.finish(status)
+    report.finish("completed_with_failures" if failures else _completion_status(report))
     if failures:
         print(f"{len(failures)} video(s) failed and were skipped:")
         for name, message in failures:
@@ -1517,6 +1582,23 @@ def _error_details(exc: BaseException) -> dict:
         "message": str(exc),
         "traceback": traceback.format_exc(),
     }
+
+
+def _completion_status(report) -> str:
+    """Final status of a run in which nothing failed."""
+    skipped = any(row["status"] in ("missing", "skipped") for row in report.data["videos"])
+    return "completed_with_skips" if skipped else "completed"
+
+
+def _finish_failed_report(report, exc: BaseException) -> None:
+    """Close the run report of a batch that *exc* stopped, without hiding *exc*."""
+    error = _error_details(exc)
+    try:
+        if report.active is not None:
+            _record_video_failure(report, report.active, exc, error)
+        report.finish("failed" if isinstance(exc, Exception) else "interrupted", error)
+    except Exception as report_error:
+        warnings.warn(f"Could not finalize the run report: {report_error}", RuntimeWarning)
 
 
 def _record_video_failure(report, position, exc, error) -> None:
@@ -1558,9 +1640,7 @@ def _run_project_videos(project_path, config, video_cfg, action, report, *, stop
             position - 1, "running", video=str(video_file.resolve()), state_file=str(state_path)
         )
         if not video_file.exists():
-            report.update_video(
-                position - 1, "missing", input_files={"video": input_details(video_file)}
-            )
+            _report_missing_video(report, position - 1, video_file)
             continue
         try:
             indices = _run_one_project_video(
@@ -1704,9 +1784,10 @@ def annotate_processed_videos(
     geometry/centroid overlays. Set whimsical=True for floating error markers
     and a party popper at the first escape-hole visit. Effects need the
     timeline even when the scoreboard is hidden.
-    """
-    from annotate_video import annotate_video_with_csv
 
+    Missing videos are skipped with a warning. A run report under
+    ``run_reports`` records what happened to each video.
+    """
     project_path = Path(path)
     video_cfg = load_video_config(project_path, write_back=False)
     action = existing_action(
@@ -1720,17 +1801,43 @@ def annotate_processed_videos(
     if action == "skip":
         return
     config = load_project_config(project_path)
-    suffixes = OUTPUT_SUFFIXES | (output_suffixes or {})
+    annotation_colors(config)  # Refuse an unusable color before rendering anything.
+    videos = _project_videos(project_path, video_cfg)
+    _warn_missing_videos(videos)
+    options = dict(show_live_indices=show_live_indices, hardware=hardware, whimsical=whimsical)
+    report = ProjectRunReport(
+        project_path, config, video_cfg, kind="annotation",
+        run_options={"on_existing": on_existing, "selected_action": action, **options},
+    )
+    try:
+        _annotate_project_videos(
+            project_path, config, videos, action, report,
+            suffixes=OUTPUT_SUFFIXES | (output_suffixes or {}), **options,
+        )
+    except BaseException as exc:
+        _finish_failed_report(report, exc)
+        raise
+    report.finish(_completion_status(report))
+    print(f"Saved run report: {report.path}")
 
-    for _, row in video_cfg.iterrows():
-        video_file = Path(row["video"])
-        if not video_file.is_absolute():
-            video_file = (project_path / video_file).resolve()
+
+def _annotate_project_videos(
+    project_path, config, videos, action, report, *, suffixes, show_live_indices, hardware, whimsical,
+):
+    """Render each processed video, recording its outcome in *report*."""
+    from annotate_video import annotate_video_with_csv
+
+    for position, video_file in enumerate(videos):
+        report.update_video(position, "running", video=str(video_file))
+        if not video_file.exists():
+            _report_missing_video(report, position, video_file)
+            continue
 
         merged_csv = project_output_path(project_path, video_file, suffixes["merged"])
 
         if not merged_csv.exists():
             print(f"Skipping {video_file}: merged CSV not found ({merged_csv})")
+            report.update_video(position, "skipped", note=f"Merged CSV not found: {merged_csv}")
             continue
 
         timeline_csv = project_output_path(project_path, video_file, suffixes["event_timeline"])
@@ -1742,11 +1849,12 @@ def annotate_processed_videos(
             print(
                 f"Skipping {video_file}: analysis is incomplete or its outputs changed; resume analysis first"
             )
+            report.update_video(position, "skipped", note="Analysis is incomplete or its outputs changed.")
             continue
         destination = project_output_path(project_path, video_file, ANNOTATED_SUFFIX)
         state = project_output_path(project_path, video_file, ANNOTATION_STATE_SUFFIX)
         sources = [video_file, *analysis_inputs]
-        code_files = ["annotate_video.py", "video_encoding.py"]
+        code_files = ["annotate_video.py", "video_encoding.py", "video_orientation.py"]
         if whimsical:
             code_files += ["annotation_effects.py", "trajectory_plot.py"]
         code_source = [Path(__file__).with_name(name) for name in code_files]
@@ -1756,6 +1864,7 @@ def annotate_processed_videos(
         )
         if action == "resume" and record_matches(state, request_signature, [destination]):
             print(f"Keeping completed annotation for {video_file.name}")
+            report.update_video(position, "reused", output=str(destination))
             continue
         write_record(state, request_signature)
         output_path = annotate_video_with_csv(
@@ -1769,6 +1878,7 @@ def annotate_processed_videos(
             whimsical=whimsical,
         )
         write_record(state, request_signature, [destination], complete=True)
+        report.update_video(position, "completed", output=str(output_path))
         print(f"Annotated video saved to {output_path}")
 
 
@@ -1947,9 +2057,12 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
     Opens a player per video. Step with **-1 Frame** / **+1 Frame** or play,
     then click **Set Start** and **Set End** and **Done**. Frame numbers
     follow the project's ``frame_rate_mode`` and ``video_fps``, so they match
-    the frames used in the analysis. Untick **Mouse entered the escape box**
-    when the trial ended without entry; the answer is saved in an ``escaped``
-    column (True/False), which is added the first time it is needed.
+    the frames used in the analysis. **Mouse entered the escape box** is
+    ticked automatically when the marked trial is shorter than
+    ``mouse_escaped_autocheck_fraction`` (default 0.9) of
+    ``max_trial_duration``; correct it when that is wrong. The answer is saved
+    in an ``escaped`` column (True/False), which is added the first time it is
+    needed.
     **Abort labeling** stops, keeping what was saved. The CSV is saved after
     each video.
 
@@ -2000,6 +2113,8 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
                 frame_rate_mode=config["frame_rate_mode"],
                 escaped=saved_escaped,
                 return_escaped=True,
+                max_trial_duration=config["max_trial_duration"],
+                mouse_escaped_autocheck_fraction=config["mouse_escaped_autocheck_fraction"],
             )
         except LabelingAborted:
             print("Trial start/end labeling aborted; previously saved bounds were kept.")
@@ -2021,6 +2136,104 @@ def mark_start_end(path: str, *, on_existing=None) -> None:
         write_csv(df, project_path / VIDEO_CONFIG_FILE, index=False)
         processed += 1
     print(f"Updated start/end frames for {processed} videos")
+
+
+def annotate_errors(path: str, *, on_existing=None) -> Path:
+    """Count errors by hand, by clicking the holes the mouse visits in each video.
+
+    Opens a player per video with the fitted maze drawn on it. Click a hole
+    each time the mouse visits it: the first visit to a hole is counted as a
+    reference error, going back to the hole visited last as a repetitive error
+    and any other return as a working error, as in the analysis. Counting stops
+    at the first click on the escape hole. The toolkit's own scores are not
+    shown, so they cannot influence yours.
+
+    Each video needs its escape hole, its trial bounds and a maze file that the
+    analysis would accept. A video that is not ready is listed and skipped.
+
+    The counts are saved after each video to
+    ``<project>/parameter_screen/hand_scores.csv``, which
+    ``Parameter_screen.ipynb`` compares with the analysis, and every marked
+    visit to ``hand_scores_visits.csv`` beside it. Other rows and columns in
+    these files are kept. **Skip video** moves on without saving, and
+    **Abort labeling** stops.
+
+    Parameters
+    ----------
+    path:
+        Project folder.
+    on_existing:
+        If some videos already have hand scores: ``"skip"``, ``"overwrite"``
+        (count every video again, starting with no visits) or ``"resume"``
+        (only videos without hand scores). ``None`` asks. A video's old counts
+        are replaced when its new ones are saved.
+
+    Returns
+    -------
+    pathlib.Path
+        The hand-score file.
+    """
+    import hand_scores
+    from error_annotator import annotate_visits
+
+    project_path = Path(path)
+    config = load_project_config(project_path)
+    table = load_video_config(project_path, write_back=False)
+    scores_file = hand_scores.write_hand_score_template(project_path)
+    visits_file = hand_scores.visits_path(scores_file)
+    done = hand_scores.scored_videos(scores_file)
+    videos = _project_videos(project_path, table)
+    action = existing_action(
+        any(video_name_key(video) in done for video in videos), on_existing, label="Hand scores")
+    if action == "skip":
+        return scores_file
+
+    processed = 0
+    for video, (_, row) in zip(videos, table.iterrows()):
+        if action == "resume" and video_name_key(video) in done:
+            continue
+        try:
+            if not video.exists():
+                raise FileNotFoundError(f"{video} does not exist")
+            click = _escape_click(row["escape_box_coordinates"])
+            if click is None:
+                raise ValueError("no escape hole is selected (workflow.select_escape_boxes)")
+            if _trial_not_marked(row["start_frame"], row["end_frame"]):
+                raise ValueError("no trial start or end is marked (workflow.mark_start_end)")
+            maze_file = project_maze_json(project_path, video)
+            if not maze_file.exists():
+                raise MissingMazeFileError(_missing_maze_message(video, maze_file))
+            reg_core.require_upright_registration(maze_file, video)
+            maze = reg_core.load_registration_json(maze_file)
+            reg_core.check_registration_approved(maze, label=maze_file.name)
+            escape_hole = _match_escape_hole(maze, click)
+        except (OSError, ValueError, reg_core.MazeRegistrationNotApproved) as exc:
+            print(f"Skipping {video.name}: {exc}")
+            continue
+
+        def save(visits, scores, video=video):
+            # The counts go last: a video counts as done once they are there.
+            hand_scores.save_visits(visits_file, video, visits)
+            hand_scores.save_hand_score(scores_file, video, scores)
+
+        print(f"Counting errors in {video}")
+        try:
+            result = annotate_visits(
+                video, maze, escape_hole,
+                start_frame=row["start_frame"], end_frame=row["end_frame"],
+                frame_rate=config["video_fps"], frame_rate_mode=config["frame_rate_mode"],
+                max_trial_duration=config["max_trial_duration"],
+                save=save,
+            )
+        except LabelingAborted:
+            print("Error annotation stopped; saved counts were kept.")
+            break
+        if result is None:
+            print("Not saved; any earlier counts for this video were kept")
+        else:
+            processed += 1
+    print(f"Saved error counts for {processed} videos in {scores_file}")
+    return scores_file
 
 
 def move_matching_csvs(

@@ -63,6 +63,8 @@ workflow.save_project_config(project_path, config)
 
 `load_project_config` returns the defaults overlaid with the project's
 `project_config.yaml` as a dictionary (creating the file if it is missing).
+Names in the file that are not settings are ignored with a
+`project_config.UnknownSettingWarning`, which suggests the closest setting.
 `save_project_config` writes a dictionary back. Saving drops the comments of
 the template; editing the YAML file by hand keeps them.
 
@@ -76,10 +78,11 @@ table = workflow.create_video_config(project_path, *, video_folders=None, recurs
 `load_video_config` returns `video_config.csv` as a DataFrame with absolute
 video paths, creating the file if it is missing (`write_back=False` reads
 without writing). Columns: `video`, `start_frame`, `end_frame`,
-`escape_box_coordinates` (an `(x, y)` pixel position; `(0, 0)` means not yet
-selected), `dlc_file` (optional explicit pose file; a relative path is taken
-from the project folder) and, once trials are marked, `escaped`. An
-`end_frame` of 0 means the last frame. Loading checks that video names are
+`escape_box_coordinates` (an `(x, y)` pixel position, stored as text; `(0, 0)`
+means not yet selected), `dlc_file` (optional explicit pose file; a relative
+path is taken from the project folder) and, once trials are marked, `escaped`.
+An `end_frame` of 0 means the last frame. In your own scripts, turn the text
+into numbers with `ast.literal_eval`. Loading checks that video names are
 unique. `create_video_config` rebuilds the table from the videos in
 `video_folders`, as `init_project` does; resume keeps existing rows and
 appends new videos. `workflow.find_videos(folders, recursive=False)` returns
@@ -108,13 +111,40 @@ Opens a player for each video. Play or scrub to the trial start and click
 **Set Start**, then to the end and click **Set End**; **Done** saves both.
 **−1 Frame**/**+1 Frame** (or the arrow keys) step exactly one decoded frame.
 In variable-rate mode the frame times are read in the background first, and
-the marking buttons stay disabled until they are ready. Untick **Mouse entered
-the escape box** when the trial ended without entry; the choice is saved in the
-`escaped` column of `video_config.csv`, which is added the first time it is
-needed, and pre-fills the checkbox next time. **Abort labeling** stops the
+the marking buttons stay disabled until they are ready. **Mouse entered the
+escape box** starts unticked and is ticked automatically when the marked trial
+is shorter than 90% of `max_trial_duration` (the project's
+`mouse_escaped_autocheck_fraction`); click it to correct it. The choice
+is saved in the `escaped` column of `video_config.csv`, which is added the first
+time it is needed, and pre-fills the checkbox next time. **Abort labeling** stops the
 batch. Resume opens only videos without valid bounds, so to add the escape
 choice to videos marked earlier, fill the `escaped` column by hand or redo
 them with `on_existing="overwrite"`.
+
+> **Watch for:** if the mouse enters during the last 10% of the limit, you must check the box
+> yourself. Otherwise the trial is saved as not escaped.
+
+### `annotate_errors`
+
+```python
+workflow.annotate_errors(path, *, on_existing=None)
+```
+
+Opens a player for each video with the fitted maze drawn on it, to count errors
+by hand. Click a hole at the start of each visit; the error is named by the
+same rules as in the analysis. Playback speed goes from 0.1× to 4×. The counts
+are saved after each video to `parameter_screen/hand_scores.csv` in the project
+folder, which `Parameter_screen.ipynb` reads, and the visits to
+`hand_scores_visits.csv` beside it. Returns the path of the first file.
+
+This step is optional and not part of the analysis. Run it after steps 2–4: a
+video without an escape hole, trial bounds or a usable maze file is skipped with
+a message. Resume opens only videos without hand scores; overwrite counts every
+video again from zero, and replaces a video's old counts when you click
+**Done**. See
+[tuning settings with hand scores](usage_reference.md#tuning-settings-with-hand-scores)
+for the controls and files, and for why the result should not decide your
+settings on its own.
 
 ### `move_matching_dlc_files`
 
@@ -235,6 +265,8 @@ Detections** saves the active video. **Save all detections** saves every
 unsaved entry in the open session. Both run in the background. The window
 saves each JSON and QC image in the project, or just the JSON beside the
 video when opened on videos alone. See the [review guide](maze_registration.md#using-the-review-window).
+Saving a fit with a low score asks you to approve it, and closing with unsaved
+edits asks whether to save or discard them.
 
 ### `save_maze_qc`
 
@@ -282,6 +314,10 @@ progress bar counts videos in project order, including reused or skipped ones.
 - A video that fails is recorded in `all_indices.csv` (error in `Notes`) and in
   the run report, and the remaining videos are analyzed. `stop_on_error=True`
   stops at the first failure.
+- A video file that cannot be found is skipped with a
+  `quality_checks.MissingVideoWarning` and recorded as `missing` in the run
+  report. Videos with no trial start or end marked give a warning and are
+  scored from their first frame to the last, or up to `max_trial_duration`.
 - Resume keeps videos whose recorded inputs, settings and outputs are
   unchanged and analyzes the rest.
 
@@ -327,10 +363,13 @@ resolution, each frame at its original presentation time. The overlay shows
 the maze rim and holes (colored by state), the two body centroids and, with
 `show_live_indices=True`, a running error count and "Escape hole found!" once
 the escape hole has been visited. Videos whose analysis is incomplete or whose
-outputs changed since analysis are skipped.
+outputs changed since analysis are skipped. So are missing video files, with a
+`quality_checks.MissingVideoWarning`. A report under `run_reports/` records the
+outcome of each video.
 
-The scoreboard uses white for reference errors, red for working errors and
-orange for repetitive errors. Set `hardware=True` to try NVIDIA NVENC encoding.
+By default, the scoreboard uses white for reference errors, red for working
+errors and orange for repetitive errors. The project's `annotation_colors` set
+these and the overlay's colors. Set `hardware=True` to try NVIDIA NVENC encoding.
 If unavailable, encoding falls back to the default CPU encoder, libx264.
 Set `whimsical=True` for one floating `+1` per scored error and a party popper
 at the first accepted escape-hole visit. These effects use the event timeline
@@ -471,7 +510,7 @@ listed in the maze file and returns it with a description.
 
 ```python
 template = reg_core.MazeTemplateConfig(num_holes=40, ring_radius=0.88, hole_radius=0.045)
-options = reg_core.RegistrationOptions(min_goodness_of_fit=95.0)
+options = reg_core.RegistrationOptions(min_goodness_of_fit=90.0)
 background, frames_used = reg_core.estimate_background_image("trial.mp4", 25, method="median")
 result = reg_core.auto_register_maze(background, template, options)
 print(result.quality.status, result.quality.heuristic_score)
@@ -488,7 +527,10 @@ finds fainter edges and holes), `initial_diameter_px` and
 `initial_orientation_deg` (optional hints), `optimize_template_radii` (fit the
 ring and hole radii as well), `estimate_ring_radius` (read the ring radius from
 the image; default `True`), `refine_local` (per-hole ellipses),
-`min_goodness_of_fit` (default 95) and the residual weights.
+`min_goodness_of_fit` (score needed for acceptance, default 90),
+`auto_fit_target` (score at which the search stops, default 95),
+`hole_offset_tolerance` and `min_matching_holes_ratio` (the other two acceptance
+checks, default 0.20 hole radii and 0.60) and the residual weights.
 
 **`auto_register_maze(image, config=None, options=None, *, initial_homography=None, registration_source=None, progress=None, cancelled=None)`**
 fits the maze to a BGR or grayscale image and returns a
@@ -563,11 +605,12 @@ import maze_plane
 import maze_registration_core as reg_core
 import workflow
 from dlc_processing import load_dlc_data
+from quality_checks import reject_poor_tracking
 from video_timing import load_video_timing
 
 config = workflow.load_project_config(PROJECT_DIR)
 timing = load_video_timing(video_path, config)
-reg = reg_core.load_registration_json(reg_core.maze_json_path(video_path))
+reg = reg_core.load_registration_json(workflow.project_maze_json(PROJECT_DIR, video_path))
 reg_core.check_registration_approved(reg)
 
 frames = np.arange(end_frame + 1)            # earlier frames give the speed filter its history
@@ -585,9 +628,19 @@ centroids = bm.dlc_to_centroids(
     start_frame, end_frame, maze_df=maze, timing=timing,
     maze_buffer_zone=config["maze_buffer_zone"],
     dlc_confidence_cutoff=config["dlc_confidence_cutoff"],
+    keypoint_weighting=config["keypoint_weighting"],
     average_mouse_body_length=config["average_mouse_body_length"],
     body_length_per_second_threshold=config["body_length_per_second_threshold"],
     anatomical_coherence_body_lengths=config["anatomical_coherence_body_lengths"],
+    centroid_reconstruction_seconds=config["centroid_reconstruction_seconds"],
+    tracking_gap_warning_seconds=config["tracking_gap_warning_seconds"],
+    tracking_check_fraction=config["tracking_check_fraction"],
+)
+reject_poor_tracking(                        # raises TrackingRejected beyond the project's limits
+    centroids, start_frame, end_frame, timing=timing,
+    max_gap_seconds=config["tracking_gap_rejection_seconds"],
+    max_missing_orientation=config["max_missing_orientation"],
+    tracking_check_fraction=config["tracking_check_fraction"],
 )
 merged = bm.merge_and_calculate_distances(
     maze, centroids, start_frame, end_frame, hotspot_radius=config["hotspot_radius"],
@@ -600,13 +653,16 @@ scored, indices, timeline = bm.calculate_indices(
     max_trial_duration=config["max_trial_duration"],
     physical_maze_diameter=config["physical_maze_diameter"],
     trajectory_smoothing_seconds=config["trajectory_smoothing_seconds"],
+    tracking_check_fraction=config["tracking_check_fraction"],
     timing=timing, return_event_timeline=True,
 )
 ```
 
-Here `total_frames` is the video's frame count (`timing.frame_count` in
-variable-rate mode), and `start_frame`, `end_frame` and `escape_xy` come from
-`video_config.csv`. Empty body-part lists in the configuration mean the
+Here `dlc_path` is the video's DLC file and `total_frames` its frame count
+(`timing.frame_count` in variable-rate mode). `start_frame`, `end_frame` and
+`escape_xy` come from `video_config.csv`: replace an `end_frame` of 0 with the
+last frame, and read `escape_xy` with
+`ast.literal_eval(row["escape_box_coordinates"])`. Empty body-part lists in the configuration mean the
 built-in groups `workflow.DEFAULT_ANTERIOR` and `workflow.DEFAULT_POSTERIOR`.
 
 | Function | Purpose |
@@ -617,7 +673,8 @@ built-in groups `workflow.DEFAULT_ANTERIOR` and `workflow.DEFAULT_POSTERIOR`.
 | `maze_plane.plane_maze_dataframe(result, plane, frames)` | Per-frame hole and rim geometry in the maze plane |
 | `maze_plane.rectify_keypoints(dlc, plane)` | Maps every keypoint into the maze plane |
 | `barnes_maze.match_escape_box_to_cluster(maze_df, xy, num_of_holes=None)` | Number of the hole nearest `xy`; warns when the click is far from every hole |
-| `barnes_maze.dlc_to_centroids(...)` | Keypoint filters, likelihood weighting and single-centroid reconstruction; `weight_function` replaces the default weighting (`dlc_processing.linear_confidence_weights` gives linear weights) |
+| `barnes_maze.dlc_to_centroids(...)` | Keypoint filters, likelihood weighting and single-centroid reconstruction; `keypoint_weighting` is `"double_sigmoid"` (default) or `"linear"`, and a `weight_function` of your own replaces both |
+| `quality_checks.reject_poor_tracking(...)` | Raises `TrackingRejected` when a trial misses more tracking than the limits you pass; `None` turns a limit off |
 | `barnes_maze.merge_and_calculate_distances(...)` | Body angle, distances and smoothed per-frame hole interactions |
 | `barnes_maze.calculate_indices(...)` | Visit cleanup, exclusive assignment, errors, latency, visit times, first-hole angle, distance and speed; returns the scored table, the indices and, with `return_event_timeline=True`, the error timeline |
 | `barnes_maze.format_table_for_export(table)` | Rounds a table as the CSV exports do |
@@ -638,10 +695,22 @@ marked = mark_video_frames("trial.mp4", escaped=None, return_escaped=True)      
 saved = launch_batch_registration(["trial1.mp4", "trial2.mp4"], config=None)        # saved maze files
 ```
 
-`select_hole` and `mark_video_frames` raise
+The error annotator needs a fitted maze and the number of the escape hole:
+
+```python
+from error_annotator import annotate_visits
+from maze_registration_core import load_registration_json
+
+scores = annotate_visits("trial.mp4", load_registration_json("trial_maze.json"), escape_hole=7,
+                         start_frame=50, end_frame=4200)      # counts and time to find; None if skipped
+```
+
+`select_hole`, `mark_video_frames` and `annotate_visits` raise
 `project_config.LabelingAborted` when **Abort labeling** is clicked. Without
-`frame_rate_mode`, the player reads the timing settings from a
-`project_config.yaml` beside the video.
+`frame_rate_mode`, both players read the timing settings from a
+`project_config.yaml` beside the video. `max_trial_duration=` (seconds)
+likewise overrides the limit used to tick **Mouse entered the escape box**
+automatically.
 
 ## Command-line tools
 
@@ -649,7 +718,8 @@ saved = launch_batch_registration(["trial1.mp4", "trial2.mp4"], config=None)    
 | --- | --- |
 | `python maze_registration.py [project folder or videos …] [--registration maze.json]` | Maze review window ([guide](maze_registration.md)) |
 | `python barnes_perspective.py [video] [--calibration correction.json]` | Perspective correction and export ([guide](perspective.md)) |
-| `python pyqt_player.py [video]` | Trial-marking player; prints the selected frames |
+| `python pyqt_player.py video` | Trial-marking player; prints the selected frames |
+| `python error_annotator.py project` | Count errors by hand in every video of a project (`workflow.annotate_errors`) |
 | `python widget.py video` | Escape-hole selection; prints the clicked position |
 | `python install.py [--test] [--environment DIR]` | Create a virtual environment ([installation](installation.md)) |
 | `python scripts/run_checks.py` | Run the test suite and save diagnostics in `test-results/` |

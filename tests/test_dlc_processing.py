@@ -197,6 +197,20 @@ class RelativeInterpolationTests(unittest.TestCase):
         self.assertEqual(result.index[result.Anterior_X.notna()].tolist(), [0, 1, 2, 8, 9, 10])
         np.testing.assert_allclose(result.loc[[1, 2, 8, 9], "Anterior_X"], [3, 4, 10, 11])
 
+    def test_reconstruction_time_can_be_changed_or_turned_off(self):
+        data = self.centroids([[2, 0]] + [[np.nan, np.nan]] * 4, [[x, 0] for x in range(5)])
+        for seconds, rebuilt in ((0, 0), (1, 1), (3.5, 3), (None, 2)):
+            with self.subTest(seconds=seconds):
+                result = interpolate_relative_centroids(data, timing=VideoTiming(fps=1), max_gap_seconds=seconds)
+                self.assertEqual(result.Anterior_X.notna().sum(), 1 + rebuilt)
+        tracks = {"nose": [[0, 0, 1]] + [[0, 0, 0]] * 4, "hip": [[-10, 0, 1]] * 5}
+        for seconds, rebuilt in ((0, 0), (1, 1), (None, 2)):
+            result = dlc_to_centroids(detections(tracks), ["nose"], ["hip"], 0, 4, maze_df=maze(range(5)), fps=1,
+                                      centroid_reconstruction_seconds=seconds)
+            self.assertEqual(result.Anterior_X.notna().sum(), 1 + rebuilt)
+        with self.assertRaisesRegex(ValueError, "centroid_reconstruction_seconds"):
+            interpolate_relative_centroids(data, timing=VideoTiming(fps=1), max_gap_seconds=-1)
+
     def test_variable_timestamps_include_two_seconds_but_not_time_beyond_it(self):
         data = self.centroids([[np.nan, np.nan], [4, 4]] + [[np.nan, np.nan]] * 3,
                               [[x, 0] for x in range(5)])

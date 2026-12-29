@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 from scipy.special import expit
 
-from project_config import load_default_config, positive_float, probability
+from project_config import (load_default_config, nonnegative_float, positive_float, probability,
+                            validate_keypoint_weighting)
 from quality_checks import warn_missing_mouse_coordinates
 from video_timing import VideoTiming
 
@@ -130,7 +131,7 @@ def _normalize_dlc(table, scorers, parts, axes, bodyparts, *, start_frame, end_f
 
 
 def linear_confidence_weights(likelihoods):
-    """Optional linear weighting; confidence/maze/speed filters still apply."""
+    """Weight equal to the likelihood; confidence/maze/speed filters still apply."""
     return np.asarray(likelihoods, dtype=float)
 
 
@@ -143,6 +144,10 @@ def confidence_weight(p):
 
     w = (f(p) - f(0)) / (f(1) - f(0))
     return np.where(p >= 0.20, w, 0.0)
+
+
+# The functions behind each choice of the keypoint_weighting setting.
+KEYPOINT_WEIGHTS = {"double_sigmoid": confidence_weight, "linear": linear_confidence_weights}
 
 
 _UNSET = object()
@@ -291,17 +296,20 @@ def _weighted_centroids(df, bodyparts, weight_function):
                      where=weight_sum > 0)
 
 
-def interpolate_relative_centroids(centroids, *, timing, max_gap_seconds=2.0):
+def interpolate_relative_centroids(centroids, *, timing, max_gap_seconds=None):
     """Recover one missing centroid using a nearby observed body vector.
 
-    Use the nearest frame with both centroids observed, up to two seconds before
-    or after the missing value (earlier frame wins ties). Translate its anterior
+    Use the nearest frame with both centroids observed, up to *max_gap_seconds*
+    (the ``centroid_reconstruction_seconds`` setting; 0 disables) before or after
+    the missing value (earlier frame wins ties). Translate its anterior
     minus posterior vector to the currently observed centroid, preserving that
     body's distance and angle. Only original observations serve as anchors or
     as the other centroid; fills cannot propagate the time limit or fill frames
     where both centroids are missing. Frame numbers come from the Frame column.
     """
-    max_gap_seconds = positive_float(max_gap_seconds, "max_gap_seconds")
+    if max_gap_seconds is None:
+        max_gap_seconds = load_default_config()["centroid_reconstruction_seconds"]
+    max_gap_seconds = nonnegative_float(max_gap_seconds, "centroid_reconstruction_seconds")
     times = timing.seconds_at_frame(centroids["Frame"].to_numpy())
     if np.any(np.diff(times) <= 0):
         raise ValueError("Centroid frame numbers must be unique and increasing")
@@ -341,26 +349,32 @@ def dlc_to_centroids(df, anterior_bodyparts, posterior_bodyparts, start_frame, e
                      body_length_per_second_threshold=None,
                      anatomical_coherence_body_lengths=_UNSET,
                      fps=None, timing=None,
-                     dlc_confidence_cutoff=None,
-                     weight_function=None):
+                     dlc_confidence_cutoff=None, keypoint_weighting=None,
+                     weight_function=None, centroid_reconstruction_seconds=None,
+                     tracking_gap_warning_seconds=_UNSET, tracking_check_fraction=None):
     """Apply maze/coherence/speed filters, then weight each body group's accepted points.
 
-    ``weight_function`` accepts a (frames, keypoints) array of likelihoods and
-    returns finite nonnegative weights of the same shape. The default is the
-    endpoint-normalized double sigmoid in ``confidence_weight``, with zero weight
-    below likelihood 0.20. Confidence, maze, anatomical coherence, and speed
-    filters take precedence. Pre-trial frames provide speed history; only the
+    ``keypoint_weighting`` is ``"double_sigmoid"`` (``confidence_weight``, the
+    default, with zero weight below likelihood 0.20) or ``"linear"``
+    (``linear_confidence_weights``). A ``weight_function`` replaces both: it
+    accepts a (frames, keypoints) array of likelihoods and returns finite
+    nonnegative weights of the same shape. Confidence, maze, anatomical
+    coherence, and speed filters take precedence. Pre-trial frames provide speed history; only the
     inclusive selected trial is averaged and interpolated. A missing centroid
     follows the observed other centroid with the nearest observed body vector
-    within two seconds on either side. Both-missing frames and gaps outside that
-    time limit remain missing.
+    within ``centroid_reconstruction_seconds`` on either side. Both-missing frames
+    and gaps outside that time limit remain missing. A gap longer than
+    ``tracking_gap_warning_seconds`` (``None`` turns this off) in the middle
+    ``tracking_check_fraction`` of the trial gives a warning.
     """
     anterior_bodyparts = anterior_bodyparts or ['snout', 'left_ear', 'right_ear', 'thorax']
     posterior_bodyparts = posterior_bodyparts or ['hip', 'left_hindpaw', 'right_hindpaw', 'base_of_tail']
     if timing is None:
         timing = VideoTiming(fps=load_default_config()["video_fps"] if fps is None else fps)
     if weight_function is None:
-        weight_function = confidence_weight
+        if keypoint_weighting is None:
+            keypoint_weighting = load_default_config()["keypoint_weighting"]
+        weight_function = KEYPOINT_WEIGHTS[validate_keypoint_weighting(keypoint_weighting)]
     filtered = filter_dlc_detections(
         df.loc[df.index <= end_frame], maze_df,
         maze_buffer_zone=maze_buffer_zone,
@@ -379,6 +393,12 @@ def dlc_to_centroids(df, anterior_bodyparts, posterior_bodyparts, start_frame, e
     )
     centroids.insert(0, "Frame", filtered.index)
     centroids.index.name = None
-    result = interpolate_relative_centroids(centroids, timing=timing)
-    warn_missing_mouse_coordinates(result, start_frame, end_frame, timing=timing)
+    result = interpolate_relative_centroids(
+        centroids, timing=timing, max_gap_seconds=centroid_reconstruction_seconds)
+    if tracking_gap_warning_seconds is _UNSET:
+        tracking_gap_warning_seconds = load_default_config()["tracking_gap_warning_seconds"]
+    if tracking_gap_warning_seconds is not None:
+        warn_missing_mouse_coordinates(
+            result, start_frame, end_frame, timing=timing, max_seconds=tracking_gap_warning_seconds,
+            tracking_check_fraction=tracking_check_fraction)
     return result

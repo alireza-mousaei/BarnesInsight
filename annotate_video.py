@@ -4,7 +4,7 @@ Frames are decoded and encoded through FFmpeg (PyAV) with multithreaded
 libx264 or optional NVIDIA NVENC. Each output frame keeps its source presentation
 time, so variable-rate recordings play back with their recorded intervals.
 """
-from functools import lru_cache
+from functools import lru_cache, partial
 import os
 from pathlib import Path
 from typing import Callable, Optional
@@ -15,7 +15,9 @@ import pandas as pd
 from tqdm import tqdm
 from video_timing import load_video_timing
 from output_files import atomic_output, same_file
+from project_config import annotation_colors
 from video_encoding import H264Writer, decoded_frames, open_video_frames
+from video_orientation import clockwise_rotation
 
 # Defaults for H.264 review copies.
 ANNOTATION_CRF = 18
@@ -23,23 +25,20 @@ ANNOTATION_PRESET = "veryfast"
 
 
 ERROR_COLUMNS = ("Reference_error", "Working_error", "Repetitive_error")
-# Reference, working and repetitive errors, in OpenCV's BGR order.
-ERROR_COLORS = ((239, 249, 250), (111, 91, 255), (45, 160, 255))
-ESCAPE_FOUND_COLOR = (202, 236, 89)
-# OpenCV uses BGR. These tuples reverse the requested RGB annotation palette.
-MAIN_MAZE_COLOR = (200, 176, 0)             # RGB (0, 176, 200)
-ESCAPE_HOLE_COLOR = (0, 103, 8)            # RGB (8, 103, 0)
-ACTIVE_HOLE_COLOR = (0, 255, 20)           # RGB (20, 255, 0)
-UNEXPLORED_HOLE_COLOR = (0, 202, 226)      # RGB (226, 202, 0)
-EXPLORED_HOLE_COLOR = (113, 113, 113)      # RGB (113, 113, 113)
-ANTERIOR_CENTROID_COLOR = (198, 255, 0)    # RGB (0, 255, 198)
-POSTERIOR_CENTROID_COLOR = (255, 0, 236)   # RGB (236, 0, 255)
 
 
-def _annotation_color(row: pd.Series) -> tuple[int, int, int]:
+def bgr_colors(config=None) -> dict[str, tuple[int, int, int]]:
+    """The ``annotation_colors`` setting in the (blue, green, red) order that OpenCV uses."""
+    return {name: rgb[::-1] for name, rgb in annotation_colors(config).items()}
+
+
+DEFAULT_COLORS = bgr_colors()
+
+
+def _annotation_color(row: pd.Series, colors=DEFAULT_COLORS) -> tuple[int, int, int]:
     """Color geometry from its role and the cleaned per-frame interaction flags."""
     if isinstance(row.get("Cluster"), str) and row["Cluster"] == "main_maze":
-        return MAIN_MAZE_COLOR
+        return colors["maze_outline"]
 
     def marked(column):
         value = row.get(column, 0)
@@ -48,10 +47,10 @@ def _annotation_color(row: pd.Series) -> tuple[int, int, int]:
     searched = marked("Searched")
     active = marked("Is_mouse_interacting")
     if marked("Is_escape_box"):
-        return ACTIVE_HOLE_COLOR if active else ESCAPE_HOLE_COLOR
+        return colors["active_hole" if active else "escape_hole"]
     if active:
-        return ACTIVE_HOLE_COLOR
-    return EXPLORED_HOLE_COLOR if searched else UNEXPLORED_HOLE_COLOR
+        return colors["active_hole"]
+    return colors["explored_hole" if searched else "unexplored_hole"]
 
 
 def _escape_found_frame(data: pd.DataFrame) -> Optional[int]:
@@ -92,6 +91,30 @@ def _centroids(data, prefix):
     return {f: (int(x), int(y)) for f, (x, y) in zip(frames, xy[valid[first]])}
 
 
+@lru_cache(maxsize=1024)
+def _label_pixels(label):
+    """The pixels that a label covers, as x and y offsets from its text origin.
+
+    Labels are solid, so every pixel has one owner in ``_prepare_geometry``.
+    OpenCV 5 smooths the edges of all text and draws it on 8-bit images only,
+    so a label is drawn on its own 8-bit tile and reduced to solid pixels.
+    """
+    font, scale, thickness = cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2
+    (width, height), baseline = cv2.getTextSize(label, font, scale, thickness)
+    margin = height + baseline + thickness  # Letters can reach beyond the measured size.
+    tile = np.zeros((height + 2 * margin, width + 2 * margin), np.uint8)
+    cv2.putText(tile, label, (margin, margin + height), font, scale, 255, thickness)
+    y, x = np.nonzero(tile >= 128)
+    return x - margin, y - margin - height
+
+
+def _draw_label(frame, label, origin, color):
+    x, y = _label_pixels(label)
+    x, y = x + origin[0], y + origin[1]
+    inside = (x >= 0) & (x < frame.shape[1]) & (y >= 0) & (y < frame.shape[0])
+    frame[y[inside], x[inside]] = color
+
+
 def _draw_geometry(frame, frame_data, color_fn, label_fn):
     """Draw hole outlines and labels on a video frame."""
     for _, row in frame_data.iterrows():
@@ -106,8 +129,7 @@ def _draw_geometry(frame, frame_data, color_fn, label_fn):
             cv2.circle(frame, center, int(row["Radius"]), color, 2)
         label = label_fn(row)
         if label is not None:
-            cv2.putText(frame, label, (center[0] + 5, center[1] + 5),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+            _draw_label(frame, label, (center[0] + 5, center[1] + 5), color)
 
 
 def _cluster_label(row):
@@ -130,7 +152,7 @@ def _prepare_geometry(data, width, height, color_fn, label_fn, repeat_geometry):
         return draw
 
     if (data.empty or "Cluster" not in data or not data.Frame.is_monotonic_increasing
-            or color_fn is not _annotation_color or label_fn is not _cluster_label):
+            or getattr(color_fn, "func", color_fn) is not _annotation_color or label_fn is not _cluster_label):
         return per_frame()
 
     frames, sizes = np.unique(data.Frame.to_numpy(), return_counts=True)
@@ -175,15 +197,21 @@ def _prepare_geometry(data, width, height, color_fn, label_fn, repeat_geometry):
     return draw
 
 
-def _draw_live_indices(frame, counts, escape_found=False):
+def _draw_live_indices(frame, counts, escape_found=False, colors=DEFAULT_COLORS):
     """Copy only the scoreboard rectangle onto each new frame."""
     height, width = frame.shape[:2]
-    left, top, tile = _scoreboard(width, height, tuple(counts), escape_found)
+    left, top, tile = _scoreboard(
+        width, height, tuple(counts), escape_found, (*_error_colors(colors), colors["escape_found"]))
     frame[top:top + tile.shape[0], left:left + tile.shape[1]] = tile
 
 
+def _error_colors(colors):
+    """The colors of ERROR_COLUMNS, in that order."""
+    return tuple(colors[name.lower()] for name in ERROR_COLUMNS)
+
+
 @lru_cache(maxsize=1)
-def _scoreboard(width, height, counts, escape_found):
+def _scoreboard(width, height, counts, escape_found, colors):
     """Measure and draw again only when the displayed values change."""
     labels = ("Reference", "Working", "Repetitive")
     lines = [f"{label}: {int(count)}" for label, count in zip(labels, counts)]
@@ -210,7 +238,7 @@ def _scoreboard(width, height, counts, escape_found):
     top = max(0, height - margin - 2 * padding - len(layout_lines) * line_height)
     tile = np.zeros((min(height, height - margin + 1) - top,
                      min(width - margin, 2 * padding + text_width + 1), 3), dtype=np.uint8)
-    for index, (line, color) in enumerate(zip(lines, (*ERROR_COLORS, ESCAPE_FOUND_COLOR))):
+    for index, (line, color) in enumerate(zip(lines, colors)):
         origin = (padding, padding + text_height + index * line_height)
         cv2.putText(tile, line, origin, font, scale, color, 1, cv2.LINE_AA)
     return margin, top, tile
@@ -250,6 +278,7 @@ def _annotate_video(
             f"CSV file must include columns {sorted(required_columns)}, missing {sorted(missing)}"
         )
 
+    colors = bgr_colors(config)
     timing = load_video_timing(video_path, config)
     timing.seconds_at_frame(data["Frame"].to_numpy())
     data = data.copy(deep=False)
@@ -288,7 +317,7 @@ def _annotate_video(
         effects = None
         if whimsical:
             from annotation_effects import VisitEffects
-            effects = VisitEffects(data, event_timeline, escape_frame, anterior, posterior, ERROR_COLORS)
+            effects = VisitEffects(data, event_timeline, escape_frame, anterior, posterior, _error_colors(colors))
         with atomic_output(output_file) as temporary:
             try:
                 writer = H264Writer(temporary, width, height, stream.average_rate or fps,
@@ -300,14 +329,14 @@ def _annotate_video(
                 live_counts = np.zeros(3, dtype=np.int64)
                 current_frame = 0
                 with tqdm(total=total_frames, unit="frames", desc="Processing") as pbar:
-                    for frame, seconds in decoded_frames(container, stream):
+                    for frame, seconds in decoded_frames(container, stream, clockwise_rotation(video_path)):
                         if current_frame >= total_frames or frame.shape[:2] != (height, width):
                             raise ValueError("Decoded video does not match its expected frame count or dimensions")
                         draw_geometry(frame, current_frame)
                         if current_frame in anterior:
-                            cv2.circle(frame, anterior[current_frame], 2, ANTERIOR_CENTROID_COLOR, -1)
+                            cv2.circle(frame, anterior[current_frame], 2, colors["anterior_centroid"], -1)
                         if current_frame in posterior:
-                            cv2.circle(frame, posterior[current_frame], 2, POSTERIOR_CENTROID_COLOR, -1)
+                            cv2.circle(frame, posterior[current_frame], 2, colors["posterior_centroid"], -1)
                         if effects is not None:
                             now = float(seconds) if seconds is not None else timing.seconds_at_frame(current_frame)
                             effects.draw(frame, current_frame, now)
@@ -319,6 +348,7 @@ def _annotate_video(
                             _draw_live_indices(
                                 frame, live_counts,
                                 escape_found=escape_frame is not None and current_frame >= escape_frame,
+                                colors=colors,
                             )
 
                         writer.write(frame, seconds)
@@ -347,8 +377,10 @@ def annotate_video_with_csv(
     """
     Annotate a video using a merged CSV containing interaction flags.
 
-    Holes without interaction flags use the unexplored color, allowing
-    intermediate CSV outputs to be annotated with the same palette.
+    Colors come from the ``annotation_colors`` setting of *config* (the project's
+    settings), or the defaults. Holes without interaction flags use the
+    unexplored color, allowing intermediate CSV outputs to be annotated with the
+    same palette.
 
     With show_live_indices=True, load <video base>_event_timeline.csv (or the
     explicit event_timeline_path) and draw cumulative errors in the lower left.
@@ -381,7 +413,7 @@ def annotate_video_with_csv(
         video_path,
         data,
         output_path,
-        _annotation_color,
+        partial(_annotation_color, colors=bgr_colors(config)),
         _cluster_label,
         suffix="_annotated",
         config=config,
@@ -422,7 +454,7 @@ def annotate_video_with_detections(
         video_path,
         data,
         output_path,
-        _annotation_color,
+        partial(_annotation_color, colors=bgr_colors(config)),
         _cluster_label,
         suffix="_detections",
         config=config,

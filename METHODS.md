@@ -2,7 +2,7 @@
 
 This document gives methods text and a parameter table that can be adapted for
 a manuscript. It describes the project workflow (`workflow.run_project`) of
-BarnesInsight 1.0.0 with the settings in
+BarnesInsight 1.0.1 with the settings in
 [`default_project_config.yaml`](default_project_config.yaml).
 
 Replace the **[bracketed]** fields with your study's details and check every
@@ -31,7 +31,8 @@ video player, defined as **[e.g. release of the mouse onto the maze]** and
 **[e.g. entry into the escape box]**. Frame ranges included both endpoints, and
 analysis stopped at the last frame within **[180]** s of the start. When
 marking the end, the observer recorded whether the mouse had entered the escape
-box. The time of
+box; the software proposed entry for trials marked shorter than **[90]**% of this
+limit, and the observer confirmed or corrected it. The time of
 each frame was its presentation timestamp in the video file, relative to the
 first frame **[or: frame number divided by X frames/s]**. All durations below
 (smoothing windows, minimum visit duration, gap limits, latencies and speeds)
@@ -64,18 +65,18 @@ regularizers. Each fit was also restarted from the detected holes alone: the
 tilt that places the candidates on a circle was estimated, the holes were
 numbered in order around that circle, and a homography was fitted to them with
 RANSAC; the better-scoring result was kept. If the quality score (below) was
-under the acceptance threshold, the search was widened (refreshed candidates,
-escapes from local minima, further rim proposals and a second detection
-sensitivity) until the threshold was reached or the options were exhausted.
+under **[95]**, the search was widened (refreshed candidates, escapes from local
+minima, further rim proposals and a second detection sensitivity) until this
+score was reached or the options were exhausted.
 (E) Finally, the homography was refitted to the detected hole centres alone
 (RANSAC, then least squares on the inliers; at least 60% of the holes had to
 agree). The rim was then located around this fit on the full-resolution image
 as the strongest brightness edge along each of 360 rays, within ±1.5% of the
 rim radius, and its median position gave the hole-ring radius of that video.
-This estimate replaced the configured ring radius of 0.88 only when the rim was
-found on at least 25% of the rays, its position varied by no more than 1.2% of
-the rim radius (interquartile range), and it lay within 0.08 of 0.88
-**[omit if `estimate_ring_radius` was false]**. The refit replaced the stage-C
+This estimate replaced the configured ring radius of **[0.88]** only when the rim
+was found on at least 25% of the rays, its position varied by no more than 1.2%
+of the rim radius (interquartile range), and it lay within 0.08 of the
+configured radius **[omit if `estimate_ring_radius` was false]**. The refit replaced the stage-C
 fit unless it ranked more than 0.5 points lower on the quality score or lost
 automatic acceptance.
 **[If used, (D) each opening was refined as a bounded five-parameter ellipse
@@ -94,8 +95,8 @@ the projected rim within 3% of the rim's minor semi-axis (clipped to 3–8 px) o
 an image edge, and `e` is the median offset of matched hole centres in hole
 radii. Holes were matched to candidates one to one
 within 2.2 hole radii. A fit was accepted automatically when it scored at least
-**[95]**, its median hole offset was at most 0.20 hole radii, and at least 60%
-of the model's holes matched a detected hole. Every other fit was inspected in
+**[90]**, its median hole offset was at most **[0.20]** hole radii, and at least
+**[60]**% of the model's holes matched a detected hole. Every other fit was inspected in
 the registration window and corrected or explicitly approved before analysis;
 unapproved fits were not analysed. **[Report how many fits were accepted
 automatically, corrected, or approved after inspection, and how fits were
@@ -139,11 +140,17 @@ ear, right ear and thorax]** keypoints and the posterior centroid that of the
 **[hip, left and right hind paws and tail base]**. Each keypoint was weighted
 by its likelihood `p` as `w(p) = (f(p) − f(0)) / (f(1) − f(0))`, with
 `f(p) = 0.30·σ(9(p − 0.35)) + 0.70·σ(50(p − 0.75))`, `σ` the logistic function,
-and `w = 0` for `p < 0.20`. When only one centroid was missing on a frame, it
+and `w = 0` for `p < 0.20` **[or, with `keypoint_weighting: linear`, as
+`w(p) = p`]**. When only one centroid was missing on a frame, it
 was reconstructed from the other using the anterior-to-posterior vector of the
-nearest frame within 2 s on which both were observed (the earlier frame on
+nearest frame within **[2]** s on which both were observed (the earlier frame on
 ties); reconstructed centroids were never used for further reconstruction.
 Frames on which both centroids were missing remained missing.
+
+**[If you set limits for missing tracking: Trials were excluded when, within the
+middle [95]% of the trial and after reconstruction, both centroids were missing
+for more than [X] s in a row, or more than [Y]% of frames lacked one or both
+centroids. Report how many trials were excluded in each group.]**
 
 ### Hole visits
 
@@ -159,7 +166,10 @@ then filled, and visits shorter than **[0.4]** s were removed. When several
 holes remained active on one frame, the hole with the smallest body angle was
 kept, then the one with the shortest anterior distance; exact ties left the
 frame unassigned. Visits shortened below the minimum duration by this step were
-removed. The remaining runs of frames were the visits, ordered by onset.
+removed. Two visits to the same hole were rejoined when no hole was assigned
+between them and that hole had been active on every frame in between before the
+overlaps were resolved. The remaining runs of frames were the visits, ordered by
+onset.
 
 ### Behavioral measures
 
@@ -211,15 +221,19 @@ used.
 | Timing | `frame_rate_mode` | variable | `variable`: per-frame presentation timestamps; `constant`: frame / `video_fps` |
 | Timing | `video_fps` | 30 | frames/s, constant mode only |
 | Timing | `max_trial_duration` | 180 | s after the start frame |
+| Timing | `mouse_escaped_autocheck_fraction` | 0.9 | fraction of `max_trial_duration`; escape entry is proposed for shorter trials |
 | Registration | `num_of_holes` | 40 | holes in the model |
 | Registration | `ring_radius` | 0.88 | hole-ring radius / platform radius; starting value when estimated |
 | Registration | `hole_radius` | 0.045 | hole radius / platform radius |
 | Registration | `estimate_ring_radius` | true | read the ring radius from each video (stage E) |
 | Registration | `use_background`, `background_method`, `background_samples` | true, median, 25 | background image for fitting |
 | Registration | `sensitivity` | 1.0 | edge and hole detection sensitivity (0.25–3) |
-| Registration | `min_goodness_of_fit` | 95 | quality score needed for automatic acceptance |
-| Registration | Maximum median hole offset | 0.20 | hole radii, for automatic acceptance |
-| Registration | Minimum matched holes | 60% | of model holes, for automatic acceptance |
+| Registration | `optimize_template_radii` | false | also fit both radii freely |
+| Registration | `initial_diameter_px`, `initial_orientation_deg` | not set | optional starting hints |
+| Registration | `min_goodness_of_fit` | 90 | quality score needed for automatic acceptance |
+| Registration | `auto_fit_target` | 95 | quality score at which the search stops (`min_goodness_of_fit`, if higher) |
+| Registration | `hole_offset_tolerance` | 0.20 | hole radii; largest median offset for automatic acceptance |
+| Registration | `min_matching_holes_ratio` | 0.60 | fraction of model holes matched, for automatic acceptance |
 | Registration | Ring-radius estimate limits | 25%, 1.2%, 0.08 | minimum rays with rim found; maximum rim spread; maximum change |
 | Registration | `refine_local` | true | per-hole ellipse refinement (stage D) |
 | Pose filtering | `dlc_confidence_cutoff` | 0.20 | minimum likelihood, inclusive |
@@ -227,8 +241,12 @@ used.
 | Pose filtering | `average_mouse_body_length` | 50 | maze-plane pixels |
 | Pose filtering | `anatomical_coherence_body_lengths` | 1.5 | body lengths from the per-frame median keypoint |
 | Pose filtering | `body_length_per_second_threshold` | 10 | body lengths/s (500 maze-plane pixels/s) |
-| Centroids | Likelihood weighting | double logistic | see text; zero below 0.20 |
-| Centroids | Single-centroid reconstruction window | 2 | s on either side |
+| Centroids | `keypoint_weighting` | double_sigmoid | `double_sigmoid`: see text, zero below 0.20; `linear`: weight = likelihood |
+| Centroids | `centroid_reconstruction_seconds` | 2 | s on either side; 0 disables |
+| Tracking checks | `tracking_check_fraction` | 0.95 | middle fraction of the trial's frames that is checked |
+| Tracking checks | `tracking_gap_warning_seconds` | 2 | s without either centroid that give a warning |
+| Tracking checks | `tracking_gap_rejection_seconds` | not set | s without either centroid beyond which a trial is not scored |
+| Tracking checks | `max_missing_orientation` | not set | fraction of checked frames without both centroids beyond which a trial is not scored |
 | Visits | `hotspot_radius` | 15 | maze-plane pixels added to the hole radius |
 | Visits | `critical_angle` | 45 | degrees |
 | Visits | `smoothing_window_seconds` | 0.4 | s, centred; threshold 0.5 |
@@ -249,7 +267,9 @@ used.
   distance bridges gaps between usable positions. `Notes` reports the share of
   trial frames with both centroids available after reconstruction, which is not
   the share observed directly. Report how much tracking was missing and any
-  exclusions.
+  exclusions. If you exclude trials with `tracking_gap_rejection_seconds` or
+  `max_missing_orientation`, set the limits before seeing the results and use the
+  same ones for all groups.
 - **Entry latency.** `Time_to_enter_escape_box` is the trial duration. It
   measures entry only if the end frame was marked at entry and the trial was
   not cut by `max_trial_duration`; `Escaped` records the observer's judgement
@@ -262,8 +282,10 @@ used.
   approved by hand (`Maze_registration_status`, `Maze_user_approved` and
   `Maze_manually_adjusted` in `all_indices.csv`).
 - **Warnings.** The analysis notes, but does not exclude, trials in which both
-  centroids are missing for more than 2 s within the central 90% of the trial,
-  frames with ambiguous hole assignment, and escape-hole clicks farther than
+  centroids are missing for more than `tracking_gap_warning_seconds` in a row or
+  some frames lack a centroid pair (both within the middle 95% of the trial, set
+  by `tracking_check_fraction`), trials without a marked start or end, frames
+  with ambiguous hole assignment, and escape-hole clicks farther than
   `max(2 × hole radius, ½ × closest hole spacing)` from the nearest hole.
 - **Precision.** Calculations use 64-bit floating point. Exported tables are
   rounded to 2 decimal places for geometry, positions, angles, distances and

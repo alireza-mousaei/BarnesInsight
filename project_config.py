@@ -1,4 +1,5 @@
 """Shared defaults and validation for notebook, GUI, and analysis entry points."""
+import difflib
 import math
 from pathlib import Path, PureWindowsPath
 
@@ -7,7 +8,7 @@ import yaml
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().with_name("default_project_config.yaml")
 # The release version lives here, independently of portable project settings.
-TOOLKIT_VERSION = "1.0.0"
+TOOLKIT_VERSION = "1.0.1"
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".m4v")
 
 # Maze template limits, relative to an outer platform radius of 1.0. Shared by
@@ -18,9 +19,16 @@ RING_RADIUS_RANGE = (0.15, 0.99)
 HOLE_RADIUS_RANGE = (0.005, 0.30)
 MAX_RING_PLUS_HOLE = 1.08
 
+# Choices for keypoint_weighting; dlc_processing.KEYPOINT_WEIGHTS has their functions.
+KEYPOINT_WEIGHTINGS = ("double_sigmoid", "linear")
+
 
 class LabelingAborted(Exception):
     """Raised when a user aborts an interactive batch labeling session."""
+
+
+class UnknownSettingWarning(UserWarning):
+    """project_config.yaml has a name that is not a setting, often a misspelling."""
 
 
 def load_default_config() -> dict:
@@ -41,6 +49,23 @@ def config_mapping(settings: dict) -> dict:
     if not isinstance(settings, dict):
         raise ValueError("Project configuration must contain a mapping of settings")
     return settings
+
+
+def unknown_settings(settings: dict, known: dict, prefix: str = "") -> list[str]:
+    """Describe each name in *settings* that is not in *known*, with the closest real name.
+
+    *known* is the default configuration, which lists every setting.
+    """
+    found = []
+    for key, value in settings.items():
+        if key in known:
+            if isinstance(value, dict) and isinstance(known[key], dict):
+                found += unknown_settings(value, known[key], f"{prefix}{key}.")
+        elif prefix or key != "toolkit_version":  # Written by early versions.
+            close = difflib.get_close_matches(str(key), [str(name) for name in known], n=1)
+            hint = f" (did you mean '{prefix}{close[0]}'?)" if close else ""
+            found.append(f"unknown setting '{prefix}{key}'{hint}")
+    return found
 
 
 def normalize_video_config(table, project_path):
@@ -150,6 +175,13 @@ def probability(value, name: str) -> float:
     return value
 
 
+def fit_score(value, name: str) -> float:
+    """A maze fit score, from 0 to 100."""
+    if isinstance(value, bool) or not math.isfinite(float(value)) or not 0.0 <= float(value) <= 100.0:
+        raise ValueError(f"{name} must be between 0 and 100")
+    return float(value)
+
+
 def nonnegative_int(value, name: str) -> int:
     try:
         number = float(value)
@@ -205,10 +237,13 @@ def validate_maze_config(config):
         orient = reg["initial_orientation_deg"]
         if isinstance(orient, bool) or not math.isfinite(float(orient)):
             raise ValueError("maze_registration.initial_orientation_deg must be a finite number")
-    if reg.get("min_goodness_of_fit") is not None:
-        gof = reg["min_goodness_of_fit"]
-        if isinstance(gof, bool) or not math.isfinite(float(gof)) or not (0.0 <= float(gof) <= 100.0):
-            raise ValueError("maze_registration.min_goodness_of_fit must be between 0 and 100")
+    for key in ("min_goodness_of_fit", "auto_fit_target"):
+        if reg.get(key) is not None:
+            fit_score(reg[key], f"maze_registration.{key}")
+    if reg.get("hole_offset_tolerance") is not None:
+        positive_float(reg["hole_offset_tolerance"], "maze_registration.hole_offset_tolerance")
+    if reg.get("min_matching_holes_ratio") is not None:
+        probability(reg["min_matching_holes_ratio"], "maze_registration.min_matching_holes_ratio")
     direction = reg.get("numbering_direction", "clockwise")
     if direction not in ("clockwise", "counterclockwise"):
         raise ValueError("maze_registration.numbering_direction must be 'clockwise' or 'counterclockwise'")
@@ -224,11 +259,20 @@ def validate_analysis_config(config):
     if config.get("anatomical_coherence_body_lengths") is not None:
         positive_float(config["anatomical_coherence_body_lengths"], "anatomical_coherence_body_lengths")
     probability(config["dlc_confidence_cutoff"], "dlc_confidence_cutoff")
+    validate_keypoint_weighting(config["keypoint_weighting"])
     buffer = float(config["maze_buffer_zone"])
     if not math.isfinite(buffer) or buffer <= -1:
         raise ValueError("maze_buffer_zone must be finite and greater than -1")
-    for key in ("smoothing_window_seconds", "min_visit_seconds", "max_gap_seconds"):
+    for key in ("smoothing_window_seconds", "min_visit_seconds", "max_gap_seconds",
+                "centroid_reconstruction_seconds"):
         nonnegative_float(config[key], key)
+    validate_check_fraction(config["tracking_check_fraction"])
+    if config["tracking_gap_warning_seconds"] is not None:
+        nonnegative_float(config["tracking_gap_warning_seconds"], "tracking_gap_warning_seconds")
+    if config["tracking_gap_rejection_seconds"] is not None:
+        positive_float(config["tracking_gap_rejection_seconds"], "tracking_gap_rejection_seconds")
+    if config["max_missing_orientation"] is not None:
+        probability(config["max_missing_orientation"], "max_missing_orientation")
     if config.get("trajectory_smoothing_seconds") is not None:
         nonnegative_float(config["trajectory_smoothing_seconds"], "trajectory_smoothing_seconds")
     angle, hotspot = float(config["critical_angle"]), float(config["hotspot_radius"])
@@ -251,6 +295,34 @@ def validate_frame_rate_mode(value):
     if value not in ("constant", "variable"):
         raise ValueError("frame_rate_mode must be 'constant' or 'variable'")
     return value
+
+
+def validate_keypoint_weighting(value):
+    if value not in KEYPOINT_WEIGHTINGS:
+        raise ValueError("keypoint_weighting must be 'double_sigmoid' or 'linear'")
+    return value
+
+
+def validate_check_fraction(value) -> float:
+    fraction = probability(value, "tracking_check_fraction")
+    if not fraction:
+        raise ValueError("tracking_check_fraction must be greater than 0")
+    return fraction
+
+
+def annotation_colors(config=None) -> dict[str, tuple[int, int, int]]:
+    """The annotated-video colors as (red, green, blue), with the defaults for any left out."""
+    colors = dict(load_default_config()["annotation_colors"])
+    chosen = (config or {}).get("annotation_colors")
+    if chosen is not None and not isinstance(chosen, dict):
+        raise ValueError("annotation_colors must be a mapping of settings")
+    colors.update({name: value for name, value in (chosen or {}).items() if name in colors})
+    for name, value in colors.items():
+        if (not isinstance(value, (list, tuple)) or len(value) != 3
+                or any(type(part) is not int or not 0 <= part <= 255 for part in value)):
+            raise ValueError(f"annotation_colors.{name} must be [red, green, blue], each a whole number "
+                             f"from 0 to 255, not {value!r}")
+    return {name: tuple(value) for name, value in colors.items()}
 
 
 def trial_end_frame(start_frame, end_frame, fps=None, max_trial_duration=None, *, timing=None) -> int:

@@ -255,6 +255,14 @@ class ProjectIntegrationTests(unittest.TestCase):
             for column in ("Anterior_plane_X", "Anterior_plane_Y", "Posterior_plane_X", "Posterior_plane_Y"):
                 self.assertIn(column, saved.columns)
 
+            # Resume rescores the video when the weighting changes.
+            workflow.recognize_maze_and_process(
+                str(video), config | {"keypoint_weighting": "linear"}, 5, 35, (942, 512), dlc_file=str(dlc_path),
+                save_intermediate=True, on_existing="resume",
+            )
+            saved = pd.read_csv(project / "trial_centroids.csv").set_index("Frame")
+            self.assertAlmostEqual(saved.loc[5, "Anterior_X"], (520 + 2 * .3 * 512) / (1 + 2 * .3), delta=1e-3)
+
     def test_batch_and_direct_analysis_produce_the_same_results_and_rounded_exports(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
