@@ -91,6 +91,30 @@ def _centroids(data, prefix):
     return {f: (int(x), int(y)) for f, (x, y) in zip(frames, xy[valid[first]])}
 
 
+@lru_cache(maxsize=1024)
+def _label_pixels(label):
+    """The pixels that a label covers, as x and y offsets from its text origin.
+
+    Labels are solid, so every pixel has one owner in ``_prepare_geometry``.
+    OpenCV 5 smooths the edges of all text and draws it on 8-bit images only,
+    so a label is drawn on its own 8-bit tile and reduced to solid pixels.
+    """
+    font, scale, thickness = cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2
+    (width, height), baseline = cv2.getTextSize(label, font, scale, thickness)
+    margin = height + baseline + thickness  # Letters can reach beyond the measured size.
+    tile = np.zeros((height + 2 * margin, width + 2 * margin), np.uint8)
+    cv2.putText(tile, label, (margin, margin + height), font, scale, 255, thickness)
+    y, x = np.nonzero(tile >= 128)
+    return x - margin, y - margin - height
+
+
+def _draw_label(frame, label, origin, color):
+    x, y = _label_pixels(label)
+    x, y = x + origin[0], y + origin[1]
+    inside = (x >= 0) & (x < frame.shape[1]) & (y >= 0) & (y < frame.shape[0])
+    frame[y[inside], x[inside]] = color
+
+
 def _draw_geometry(frame, frame_data, color_fn, label_fn):
     """Draw hole outlines and labels on a video frame."""
     for _, row in frame_data.iterrows():
@@ -105,8 +129,7 @@ def _draw_geometry(frame, frame_data, color_fn, label_fn):
             cv2.circle(frame, center, int(row["Radius"]), color, 2)
         label = label_fn(row)
         if label is not None:
-            cv2.putText(frame, label, (center[0] + 5, center[1] + 5),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+            _draw_label(frame, label, (center[0] + 5, center[1] + 5), color)
 
 
 def _cluster_label(row):

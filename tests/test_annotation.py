@@ -133,6 +133,7 @@ class PreparedOverlayTests(unittest.TestCase):
             expected.append(image)
         with patch.object(cv2, "ellipse", wraps=cv2.ellipse) as ellipse, \
              patch.object(cv2, "putText", wraps=cv2.putText) as text:
+            annotation._label_pixels.cache_clear()
             draw = annotation._prepare_geometry(data, 96, 72, annotation._annotation_color,
                                                 annotation._cluster_label, False)
             for f, reference in enumerate(expected):
@@ -141,6 +142,34 @@ class PreparedOverlayTests(unittest.TestCase):
                 np.testing.assert_array_equal(image, reference)
             self.assertEqual(ellipse.call_count, 2)
             self.assertEqual(text.call_count, 2)
+
+    def test_labels_are_solid_and_drawn_on_8_bit_images_only(self):
+        # OpenCV 5 refuses any other image and smooths the edges of all text.
+        put_text = cv2.putText
+
+        def smooth_8_bit_text(image, text, origin, font, scale, color, thickness=1, *_):
+            self.assertEqual(image.dtype, np.uint8)
+            return put_text(image, text, origin, font, scale, color, thickness, cv2.LINE_AA)
+
+        annotation._label_pixels.cache_clear()
+        self.addCleanup(annotation._label_pixels.cache_clear)
+        data = review_geometry(range(300)).drop(columns="Frame").assign(Frame=0)
+        data["Cluster"] = range(len(data))  # More holes than an 8-bit image can number.
+        data["Center_X"], data["Center_Y"] = 30 + 50 * (data.Cluster % 30), 30 + 40 * (data.Cluster // 30)
+        with patch.object(cv2, "putText", side_effect=smooth_8_bit_text):
+            direct, prepared = np.zeros((2, 860, 1560, 3), np.uint8)
+            annotation._draw_geometry(direct, data, annotation._annotation_color, annotation._cluster_label)
+            annotation._prepare_geometry(data, 1560, 860, annotation._annotation_color,
+                                         annotation._cluster_label, False)(prepared, 0)
+        np.testing.assert_array_equal(prepared, direct)
+        colors = {tuple(int(part) for part in color) for color in np.unique(prepared.reshape(-1, 3), axis=0)}
+        self.assertLessEqual(colors, {(0, 0, 0), *annotation.DEFAULT_COLORS.values()})
+
+    def test_labels_may_reach_beyond_the_frame(self):
+        for origin in ((-5, 8), (90, 5), (40, -200), (500, 40)):
+            frame = np.zeros((40, 100, 3), np.uint8)
+            annotation._draw_label(frame, "399", origin, (1, 2, 3))
+            self.assertEqual(bool(frame.any()), origin[0] < 100 and origin[1] > 0)
 
     def test_varying_or_unordered_geometry_keeps_original_frame_positions(self):
         data = review_geometry([0, 1, 2])
