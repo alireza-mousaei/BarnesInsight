@@ -6,6 +6,7 @@ steps start with the [README](../README.md); for the Python functions see the
 manuscript see [METHODS.md](../METHODS.md).
 
 - [Project files](#project-files)
+- [Tracking files](#tracking-files)
 - [Settings](#settings)
 - [The maze plane](#the-maze-plane)
 - [Reviewed and approved maze files](#reviewed-and-approved-maze-files)
@@ -50,30 +51,88 @@ is created or loaded.
 
 **Rotated videos.** Phones and some cameras store frames sideways or upside
 down, with metadata that tells players how to turn them. Every step uses the
-upright frame, as DeepLabCut does, and exported videos are upright. A maze file
-fitted for such a video before version 1.0.1 used the stored frame; the
-analysis refuses it and asks you to fit that maze again.
-
-**Pose files.** Each video's DLC file is expected in the project folder as
-`<video name><DLC_suffix>.csv` (or `.h5`/`.hdf5`), unless `dlc_file` gives its
-path (a relative path is taken from the project folder). A file beside the
-video is not used. `move_matching_dlc_files(PROJECT_DIR, DLC_DIR, config)`
-finds matching CSV files in `DLC_DIR` and its subfolders and moves them into
-the project folder; pass `file_type="h5"` to move the H5 files instead. The
-name must match exactly, so with DeepLabCut's default
-names `DLC_suffix` is everything after the video name, for example
-`DLC_resnet50_BarnesJan1shuffle1_100000`. When a CSV
-and an H5 file share a name, the CSV is used; an unreadable CSV is an error and
-does not fall back to the H5. The file must hold one animal and one scorer,
-with `x`, `y` and `likelihood` for every body part used and rows numbered by
-the original video frame. Rows outside the trial can be missing; rows inside it
-must be present (they can be empty).
+upright frame, as DeepLabCut does, and exported videos are upright. If other
+software tracked such a video, check in a review video that the tracking lies on
+the mouse. A maze file fitted for such a video before version 1.0.1 used the
+stored frame; the analysis refuses it and asks you to fit that maze again.
 
 **Maze files.** Each video's fitted maze is stored in the project folder as
 `<video name>_maze.json` (see [maze registration](maze_registration.md)). A
 maze file that an earlier version saved beside the video is copied into the
 project folder the first time the project needs it; the original is left in
 place.
+
+## Tracking files
+
+Each video needs one tracking file with the body parts of a single mouse. Files
+in DeepLabCut's layout are read by BarnesInsight itself. All others are read with
+[movement](https://movement.neuroinformatics.dev), which is loaded only for them.
+
+| Software | File | Read by |
+| --- | --- | --- |
+| DeepLabCut | `.csv`, `.h5` or `.hdf5` | BarnesInsight |
+| Lightning Pose | Prediction `.csv`, which has DeepLabCut's layout (not the ensemble output, which has more columns) | BarnesInsight |
+| SLEAP | Analysis file (`.h5`) or project with the predictions (`.slp`) | movement |
+| Software that exports NWB (ndx-pose) | `.nwb` | movement |
+| Software that exports COCO keypoint results | `.json` | movement |
+
+**Names.** The file is expected in the project folder as
+`<video name><DLC_suffix>` with one of these endings, unless `dlc_file` gives its
+path (a relative path is taken from the project folder). Despite their names,
+`DLC_suffix`, `dlc_file`, `dlc_confidence_cutoff` and `move_matching_dlc_files`
+apply to all tracking software. A file beside the video is not used. The name must
+match exactly, for example:
+
+| Tracking file of `trial1.mp4` | `DLC_suffix` |
+| --- | --- |
+| `trial1DLC_resnet50_BarnesJan1shuffle1_100000.csv` (DeepLabCut) | `DLC_resnet50_BarnesJan1shuffle1_100000` |
+| `trial1.predictions.slp` (SLEAP) | `.predictions` |
+| `trial1.mp4.predictions.slp` (other versions of SLEAP) | `.mp4.predictions` |
+| `trial1.analysis.h5` (SLEAP) | `.analysis` |
+
+Analysis files exported from SLEAP's menus have the video name at the end, such as
+`labels.000_trial1.analysis.h5`. Rename them, or give their paths in `dlc_file`.
+
+If several files share a name, the first of `.csv`, `.h5`, `.hdf5`, `.slp`, `.nwb`
+and `.json` is used. If it cannot be read, that is an error; the next one is not
+tried. `move_matching_dlc_files(PROJECT_DIR, DLC_DIR, config)` finds matching CSV
+files in `DLC_DIR` and its subfolders and moves them into the project folder; pass
+`file_type="h5"`, `"slp"`, `"nwb"` or `"json"` to move those files instead.
+
+**DeepLabCut files** must hold one animal and one scorer, with `x`, `y` and
+`likelihood` for every body part used and rows numbered by the original video
+frame. Rows outside the trial can be missing; rows inside it must be present (they
+can be empty).
+
+**Files of other software** must hold 2D body parts in pixels of the analyzed
+video. Bounding boxes (such as VIA-tracks) and 3D tracking (such as Anipose) are
+refused. Frames and body parts that were not tracked count as missing.
+
+- **One mouse.** If the software broke the mouse's path into several tracks, they
+  are joined and a note says so. If any frame of the trial has more than one
+  detection, the file is refused, because it is not clear which one is the mouse.
+  To avoid this, set the largest number of animals to 1 when tracking (**Max
+  Instances** in SLEAP).
+- **SLEAP.** A `.slp` file with several videos is refused; export an analysis file
+  for each video. For a project without tracks, SLEAP before version 1.6.3 writes
+  only one animal per frame to the analysis file, even if it found several.
+  BarnesInsight cannot notice this, so check the project in SLEAP or use the
+  `.slp` file. SLEAP's CSV export is not read.
+- **Confidence.** Points without a score, such as those placed by hand in SLEAP,
+  count as certain, and a note says so if the file has no scores at all. SLEAP's
+  scores can be slightly above 1 and are then read as 1. The defaults of
+  `dlc_confidence_cutoff` and `keypoint_weighting` were chosen for DeepLabCut's
+  likelihood; see
+  [known limitations](../REPOSITORY_REVIEW.md#confidence-scores-of-other-tracking-software).
+- **NWB.** The file must hold one animal and one row per video frame for every body
+  part. Some programs leave out the frames in which a body part was not found, so
+  that its later positions would be read too early. Such files are refused; use the
+  tracking software's own file.
+- **COCO.** `image_id` must be the video frame, counted from 0. These files do not
+  name the body parts: use `keypoint_0`, `keypoint_1` and so on, in the order of
+  your model, in `anterior_bodyparts` and `posterior_bodyparts`.
+
+movement keeps a log of its own in the folder `.movement` in your home folder.
 
 ## Settings
 
@@ -82,7 +141,7 @@ sorted by topic. The file itself has four sections, sorted by whether you should
 change the settings:
 
 1. **Your project**: set these before you analyze. They describe your videos,
-   maze and DeepLabCut model.
+   maze and tracking model.
 2. **Scoring**: worth adjusting to your videos. They change the scores, so use
    the same values for every group.
 3. **Advanced**: best left alone unless something goes wrong, such as poor maze
@@ -94,7 +153,7 @@ change the settings:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `project_path` | filled in | The project folder |
-| `DLC_suffix` | `""` | Text between the video name and the pose-file extension; set to your DLC model suffix |
+| `DLC_suffix` | `""` | Text between the video name and the ending of the [tracking file](#tracking-files), for any software; for DeepLabCut, your model suffix |
 | `num_of_holes` | 40 | Holes in the maze; used for fitting and scoring |
 | `frame_rate_mode` | `variable` | `variable`: each frame's time is its presentation timestamp in the file; `constant`: frame / `video_fps` |
 | `video_fps` | 30 | Frames per second, used only in constant mode (fractions allowed) |
@@ -118,7 +177,7 @@ saved frame numbers; check trial bounds after changing it.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `dlc_confidence_cutoff` | 0.20 | Keypoints with lower likelihood are rejected |
+| `dlc_confidence_cutoff` | 0.20 | Keypoints with lower confidence (DeepLabCut's likelihood) are rejected |
 | `maze_buffer_zone` | 0.10 | Keypoints farther than (1 + this) × platform radius from the maze centre are rejected; 0 = the rim, negative values above −1 shrink the area |
 | `average_mouse_body_length` | 50 | Body length in maze-plane pixels, the unit for the next two settings |
 | `anatomical_coherence_body_lengths` | 1.5 | On frames with ≥ 3 remaining keypoints, reject keypoints farther than this many body lengths from their median; `null` disables |
@@ -130,7 +189,7 @@ Filters run in the order of the table, so a keypoint that jumps away from the
 body cannot become the reference for the speed filter. The speed filter uses
 the project clock, and frames before the trial give it a history. Accepted
 keypoints are averaged into an anterior and a posterior centroid, weighted by
-their likelihood `p`:
+their confidence `p`:
 
 ```text
 double_sigmoid:  f(p) = 0.30 * expit(9 * (p - 0.35)) + 0.70 * expit(50 * (p - 0.75))
@@ -420,6 +479,7 @@ console, and those about a trial's tracking or scoring are also written to
 | Warning | When |
 | --- | --- |
 | Maze fit status note | The fit's status is not `good`, or it was approved by a person below the threshold |
+| `TrackingFileWarning` | A [tracking file](#tracking-files) that is not in DeepLabCut's layout has several tracks that were joined, has detections without a track that were left out, or has no confidence scores |
 | `EscapeHoleMatchWarning` | The clicked escape position is farther than `max(2 × hole radius, ½ × closest hole spacing)` from the nearest hole |
 | `MissingMouseCoordinatesWarning` | Both centroids are missing for more than `tracking_gap_warning_seconds` (2 s) in a row within the middle 95% of the trial (`tracking_check_fraction`) |
 | Coverage note | Some frames in the same middle 95% of the trial, between its marked start and end, lack a usable centroid pair (after reconstruction) |
@@ -440,10 +500,10 @@ Each `run_project` call writes `run_reports/run_<time>.json` and a readable
 Analysis reports record:
 
 - the effective settings, the project YAML and `video_config.csv` as read;
-- for each video, the pose and maze files used (with content hashes), trial
-  bounds after the cap, timing, maze-fit summary, maze plane, distance
-  calibration, output paths, indices and outcome (completed, reused, failed,
-  missing);
+- for each video, the tracking and maze files used (with content hashes), how the
+  tracking file was read (with movement's version if it was used), trial bounds
+  after the cap, timing, maze-fit summary, maze plane, distance calibration,
+  output paths, indices and outcome (completed, reused, failed, missing);
 - the toolkit version, hashes of the source files, the Git revision if
   available, Python and package versions, operating system and FFmpeg version.
 

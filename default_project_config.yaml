@@ -8,16 +8,17 @@
 
 # ================================================================================================
 # 1. YOUR PROJECT
-# Set these before you analyze: they describe your videos, your maze and your DeepLabCut model.
+# Set these before you analyze: they describe your videos, your maze and your tracking model.
 # ================================================================================================
 
 # Project directory; filled in when a project is created.
 project_path: ""
 
-# Tracking basename is video base name + this suffix, unless paired explicitly.
-# CSV takes precedence over H5/HDF5 with the same tracking basename.
+# Name of the tracking file, from DeepLabCut or other software: video base name + this suffix +
+# its ending, unless paired explicitly. If several files have this name, the first of .csv, .h5,
+# .hdf5, .slp, .nwb and .json is used.
 DLC_suffix: ""
-# Body parts of your DLC model that form the front and the back of the mouse. Empty lists use
+# Body parts of your tracking model that form the front and the back of the mouse. Empty lists use
 # snout, left_ear, right_ear, thorax and hip, left_hindpaw, right_hindpaw, base_of_tail.
 anterior_bodyparts: []
 posterior_bodyparts: []
@@ -49,7 +50,8 @@ smoothing_window_seconds: 0.4         # Centered interaction smoothing window, i
 max_gap_seconds: 0.4                  # Maximum internal gap to bridge inside a visit, in seconds.
 min_visit_seconds: 0.4                # Minimum accepted visit duration, in seconds.
 
-# DLC hard filters run before centroid weighting. Rejected points receive no weight.
+# Hard filters run before centroid weighting. Rejected points receive no weight. The likelihood is
+# DeepLabCut's, or the confidence score of other tracking software.
 dlc_confidence_cutoff: 0.20           # Reject likelihoods below this value; boundary included.
 # Weight of an accepted keypoint with likelihood p; centroids are sum(w * xy) / sum(w).
 #   double_sigmoid: uncertain points count for little, and points below 0.20 for nothing.
@@ -72,7 +74,7 @@ max_missing_orientation: null
 # Best left alone unless something goes wrong, such as poor maze fits. These can change the scores.
 # ================================================================================================
 
-# More DLC hard filters.
+# More hard filters.
 # Extra allowed maze radius: 0.10 = 10% beyond the main_maze boundary; 0 = no buffer.
 # Negative values greater than -1 shrink the accepted radius (e.g. -0.10 = 90%).
 maze_buffer_zone: 0.10

@@ -5,7 +5,7 @@
 numpy==2.2.6
 pandas==2.3.3
 scipy==1.16.3
-opencv-python==4.12.0.88
+opencv-python-headless==4.12.0.88
 PyQt6==6.10.0
 PyQt6-Qt6==6.10.1
 PyQt6_sip==13.10.2
@@ -15,4 +15,8 @@ ipywidgets==8.1.9
 jupyterlab==4.6.7
 matplotlib==3.10.3
 tables==3.11.1
+# Reads tracking files from software other than DeepLabCut. It depends on
+# opencv-python-headless, so that is the OpenCV package pinned above: it and
+# opencv-python install the same cv2 module, and only one of them should be present.
+movement==0.18.0
 -r requirements-perspective.txt

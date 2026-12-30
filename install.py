@@ -37,6 +37,9 @@ def main():
         expected = f'{sys.version_info.major}.{sys.version_info.minor}'
         if version != expected:
             parser.error(f'Existing environment uses Python {version}; run the installer with that Python or choose a new directory.')
+        # Toolkit 1.0.1 and earlier installed opencv-python. opencv-python-headless replaces it and has the
+        # same files, so removing opencv-python after installing the other would break it.
+        subprocess.run([str(python), '-m', 'pip', 'uninstall', '--yes', 'opencv-python'], check=True)
     else:
         venv.EnvBuilder(with_pip=True).create(directory)
     requirements = ROOT / ('requirements-dev.txt' if args.test else 'requirements.txt')

@@ -57,10 +57,12 @@ class InstallationTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(install.main(), 0)
             create.assert_not_called()
-            arguments = run.call_args_list[0].args[0]
-            self.assertEqual(arguments[0], str(install.environment_python(directory.resolve())))
-            self.assertEqual(arguments[-1], str(install.ROOT / 'requirements-dev.txt'))
-            self.assertEqual(run.call_args_list[-1].args[0][-2:], ['pip', 'check'])
+            removal, installation, check = [call.args[0] for call in run.call_args_list]
+            # opencv-python shares its files with opencv-python-headless, so it has to go first.
+            self.assertEqual(removal[-3:], ['uninstall', '--yes', 'opencv-python'])
+            self.assertEqual(installation[0], str(install.environment_python(directory.resolve())))
+            self.assertEqual(installation[-1], str(install.ROOT / 'requirements-dev.txt'))
+            self.assertEqual(check[-2:], ['pip', 'check'])
 
 
 if __name__ == '__main__':

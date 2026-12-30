@@ -68,7 +68,8 @@ def _command(arguments, cwd=None):
 
 def loaded_module_versions():
     versions = {}
-    for name in ('numpy', 'pandas', 'scipy', 'cv2', 'yaml', 'tqdm', 'av', 'tables', 'PyQt6.QtCore'):
+    for name in ('numpy', 'pandas', 'scipy', 'cv2', 'yaml', 'tqdm', 'av', 'tables', 'movement',
+                 'PyQt6.QtCore'):
         module = sys.modules.get(name)
         for attribute in ('__version__', 'PYQT_VERSION_STR', 'QT_VERSION_STR'):
             value = getattr(module, attribute, None)
