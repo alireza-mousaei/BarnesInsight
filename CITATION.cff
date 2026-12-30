@@ -2,14 +2,14 @@ cff-version: 1.2.0
 title: BarnesInsight
 message: "If you use BarnesInsight in your research, please cite it using the metadata from this file."
 type: software
-version: "1.0.1"
-date-released: "2026-12-29"
+version: "1.0.2"
+date-released: "2026-12-30"
 license: GPL-3.0
 repository-code: "https://github.com/alireza-mousaei/BarnesInsight"
 abstract: >-
   An open-source Python toolkit for automated Barnes maze analysis using
-  DeepLabCut and computer vision to quantify spatial learning, memory, and
-  navigation behavior.
+  pose tracking from DeepLabCut or other software and computer vision to
+  quantify spatial learning, memory, and navigation behavior.
 authors:
   - family-names: Mousaei
     given-names: Alireza

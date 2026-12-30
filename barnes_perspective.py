@@ -2,13 +2,13 @@
 """Interactive, planar perspective correction for Barnes maze recordings.
 
 Install:
-    python -m pip install PyQt6 opencv-python numpy pandas pyyaml av
+    python -m pip install PyQt6 opencv-python-headless numpy pandas pyyaml av
 Run:
     python barnes_perspective.py [video.mp4] [--calibration correction.json]
 
 PyQt6, OpenCV and NumPy are required. pandas and PyYAML are needed for DLC CSV export;
-PyAV (av) is needed only for video export. The editor also works with headless OpenCV;
-install only one OpenCV distribution in a given environment.
+PyAV (av) is needed only for video export. Any OpenCV distribution works, but
+install only one in a given environment.
 
 Two editing modes:
   * Hole landmarks: map four identified holes to a regular, circular hole layout.
@@ -56,7 +56,7 @@ try:
 except ImportError as exc:
     raise SystemExit(
         f"Missing dependency: {exc}\n"
-        "Install: python -m pip install PyQt6 opencv-python numpy pandas pyyaml av"
+        "Install: python -m pip install PyQt6 opencv-python-headless numpy pandas pyyaml av"
     ) from exc
 
 

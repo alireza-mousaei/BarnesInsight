@@ -17,8 +17,9 @@ python -m pip install --only-binary=:all: -r requirements.txt
 jupyter lab
 ```
 
-Open `Analysis_workflow.ipynb` in Jupyter Lab. DeepLabCut itself is separate:
-this environment reads existing tracking CSV/H5 files without installing DLC.
+Open `Analysis_workflow.ipynb` in Jupyter Lab. The tracking software itself is
+separate: this environment reads existing
+[tracking files](usage_reference.md#tracking-files) without DeepLabCut or SLEAP.
 
 ## Updating BarnesInsight
 
@@ -31,6 +32,18 @@ python -m pip install --only-binary=:all: -r requirements.txt
 
 If you use `install.py` instead of Conda, run it again in the new folder. Then
 restart any open notebook kernel, or it keeps using the old code.
+
+**From version 1.0.1 or earlier**, remove `opencv-python` before you install the
+requirements (`install.py` does this for you):
+
+```sh
+python -m pip uninstall -y opencv-python
+```
+
+`opencv-python-headless` replaces it, because movement needs that package. It is
+the same version of OpenCV without its own windows, which BarnesInsight does not
+use. Both packages install the same files, so removing `opencv-python` later would
+break the new one.
 
 Install the same pinned versions on every computer you use. Other versions can
 stop a step with an error or change results slightly: OpenCV 5, for example, can
@@ -128,6 +141,10 @@ Maintain direct dependency pins in `requirements.txt` and the PyAV pin in
 runtime set for CI. These files are shared across platforms; validate
 major-version upgrades (such as pandas 3) across the full CI matrix before
 updating pins.
+
+movement depends on `opencv-python-headless`. Pin that package, not
+`opencv-python`: both install the `cv2` module, and pip would install them side by
+side.
 
 Change pins in a branch and require the complete CI matrix to pass before
 merging. Direct pins do not lock transitive dependencies or system FFmpeg;

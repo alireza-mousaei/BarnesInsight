@@ -1,6 +1,6 @@
 # Known limitations
 
-Updated 2026-12-29. Open issues to keep in mind when interpreting results. Usage
+Updated 2026-12-30. Open issues to keep in mind when interpreting results. Usage
 is described in the [README](README.md) and [docs](docs/usage_reference.md), and
 definitions in [METHODS.md](METHODS.md).
 
@@ -24,6 +24,20 @@ off by default because no limits have been validated. Reconstructed positions
 count as tracked in all of these, so their share still needs an agreed
 quality-control rule, as do uncertain visits and the inclusion criteria for
 distance and speed.
+
+### Confidence scores of other tracking software
+
+The defaults of `dlc_confidence_cutoff` (0.20) and `keypoint_weighting`
+(`double_sigmoid`) were chosen for DeepLabCut's likelihood. Scores of other
+software are used as they are, but the same number need not mean the same
+certainty, so these defaults may keep too many of its keypoints or too few. Check
+the centroids in review videos before relying on the scores, and use one tracking
+software, one model and the same settings for all groups of a study.
+
+Reading SLEAP, NWB and COCO files is covered by synthetic tests: the same tracking
+gives the same results in every format. The SLEAP reader was also tried on sample
+files published with SLEAP. No format other than DeepLabCut's has been tested yet
+on real Barnes maze recordings.
 
 ### Escape entry is the observer's judgement
 

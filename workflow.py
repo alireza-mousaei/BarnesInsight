@@ -13,7 +13,7 @@ Central workflow::
     workflow.select_escape_boxes(project)    # interactively mark escape boxes
     workflow.mark_start_end(project)         # interactively mark start/end
     workflow.detect_mazes_gui(project)       # OR workflow.detect_mazes(project)
-    workflow.run_project(project)            # add DLC data and calculate indices
+    workflow.run_project(project)            # add the tracking and calculate indices
     workflow.annotate_processed_videos(project)  # render annotated review videos
 """
 from __future__ import annotations
@@ -41,7 +41,6 @@ from tqdm.auto import tqdm
 
 import maze_plane
 import maze_registration_core as reg_core
-from dlc_processing import load_dlc_data, resolve_dlc_file
 from output_files import atomic_output, same_file, write_csv
 from project_config import (
     DEFAULT_CONFIG_PATH,
@@ -66,9 +65,12 @@ from project_config import (
 )
 from quality_checks import (
     AnalysisQualityWarning, EscapeHoleMatchWarning, MissingMouseCoordinatesWarning, MissingVideoWarning,
-    reject_poor_tracking,
+    TrackingFileWarning, reject_poor_tracking,
 )
 from reproducibility import ProjectRunReport, input_details, json_snapshot
+from tracking_files import (
+    TRACKING_SUFFIXES, find_tracking_file, load_tracking_data, resolve_tracking_file,
+)
 from video_orientation import open_upright_capture
 from video_timing import load_video_timing
 from workflow_results import (
@@ -912,8 +914,9 @@ def _normalize_frame_range(
 def _resolve_dlc_path(
     video: Path, dlc_suffix: str, explicit_path: Optional[str], *, folder: Optional[Path] = None
 ) -> Path:
-    """The video's DLC file: *explicit_path* (a relative path is taken from
-    *folder*), else ``<video name><DLC_suffix>.csv`` (or ``.h5``) in *folder*.
+    """The video's tracking file: *explicit_path* (a relative path is taken from
+    *folder*), else ``<video name><DLC_suffix>`` in *folder*, with any ending
+    listed in ``tracking_files.TRACKING_SUFFIXES``.
 
     *folder* is where the outputs go: the project folder for project runs, and
     the video's folder (the default) for a video analyzed on its own.
@@ -924,8 +927,8 @@ def _resolve_dlc_path(
         dlc_path = Path(explicit_path)
         if not dlc_path.is_absolute():
             dlc_path = (folder / dlc_path).resolve()
-        return resolve_dlc_file(dlc_path)
-    return resolve_dlc_file(folder / (video.stem + dlc_suffix + ".csv"))
+        return resolve_tracking_file(dlc_path)
+    return find_tracking_file(folder, video.stem + dlc_suffix)
 
 
 def _output_paths(base_path: Path, suffixes: Dict[str, str]) -> Dict[str, Path]:
@@ -979,6 +982,7 @@ def _analysis_state(
             "maze_plane.py",
             "maze_registration_core.py",
             "quality_checks.py",
+            "tracking_files.py",
             "video_orientation.py",
             "video_timing.py",
         )
@@ -1082,9 +1086,10 @@ def recognize_maze_and_process(
     Outputs are saved in *output_dir* as ``<video name>_merged.csv`` and so
     on; ``run_project`` passes the project folder. Without *output_dir* they
     are saved beside the video. The maze file defaults to
-    ``<output_dir>/<video name>_maze.json``, and the DLC file is
-    ``<output_dir>/<video name><DLC_suffix>.csv`` (or ``.h5``) unless
-    *dlc_file* is given; a relative *dlc_file* is taken from *output_dir*.
+    ``<output_dir>/<video name>_maze.json``, and the tracking file is
+    ``<output_dir>/<video name><DLC_suffix>.csv`` (or another ending in
+    ``tracking_files.TRACKING_SUFFIXES``) unless *dlc_file* is given; a
+    relative *dlc_file* is taken from *output_dir*.
 
     Returns
     -------
@@ -1120,7 +1125,7 @@ def recognize_maze_and_process(
         for output in outputs.values()
         for source in (input_video, dlc_path)
     ):
-        raise ValueError("Analysis outputs must not overwrite the source video or DLC CSV")
+        raise ValueError("Analysis outputs must not overwrite the source video or tracking file")
 
     state_path = base_path.with_name(base_path.name + ANALYSIS_STATE_SUFFIX)
     action = existing_action(
@@ -1193,16 +1198,30 @@ def recognize_maze_and_process(
 
     if not dlc_path.exists():
         if dlc_file:
-            raise FileNotFoundError(f"DLC input not found: {dlc_path} (given as dlc_file)")
+            raise FileNotFoundError(f"Tracking file not found: {dlc_path} (given as dlc_file)")
         raise FileNotFoundError(
-            f"No DeepLabCut file for {input_video.name}: expected {dlc_path} (or .h5/.hdf5). "
-            "Put it there (workflow.move_matching_dlc_files can do this) or give its path in the "
-            "dlc_file column of video_config.csv."
+            f"No tracking file for {input_video.name}: expected {dlc_path} (or .h5, .hdf5, .slp, .nwb "
+            "or .json). Put it there (workflow.move_matching_dlc_files can do this) or give its path in "
+            "the dlc_file column of video_config.csv."
         )
+
+    extra_notes: list[str] = []
+
+    def _capture_notes(func, *args, **kwargs):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = func(*args, **kwargs)
+        for item in caught:
+            if issubclass(item.category, (EscapeHoleMatchWarning, MissingMouseCoordinatesWarning,
+                                          TrackingFileWarning)):
+                extra_notes.append(str(item.message))
+            warnings.warn(item.message, item.category, stacklevel=3)
+        return result
 
     anterior = list(anterior_bodyparts or config["anterior_bodyparts"] or DEFAULT_ANTERIOR)
     posterior = list(posterior_bodyparts or config["posterior_bodyparts"] or DEFAULT_POSTERIOR)
-    dlc_df = load_dlc_data(
+    dlc_df, tracking_source = _capture_notes(
+        load_tracking_data,
         dlc_path,
         anterior + posterior,
         start_frame=start_frame,
@@ -1218,6 +1237,7 @@ def recognize_maze_and_process(
         "escaped": escaped,
         "anterior_bodyparts": anterior,
         "posterior_bodyparts": posterior,
+        "tracking": tracking_source,
         "save_intermediate": save_intermediate,
         "smoothing_window_seconds": config["smoothing_window_seconds"],
         "min_visit_seconds": config["min_visit_seconds"],
@@ -1261,7 +1281,6 @@ def recognize_maze_and_process(
         maze_file=str(resolved_maze_json.resolve()),
     )
 
-    extra_notes: list[str] = []
     if _trial_not_marked(requested_bounds["start_frame"], requested_bounds["end_frame"]):
         note = (
             "No trial start or end was marked: scored from the first frame to the last, or up to "
@@ -1270,16 +1289,6 @@ def recognize_maze_and_process(
         extra_notes.append(note)
         if _run_context is None:  # run_project() warns once for all its videos.
             warnings.warn(f"{input_video.name}: {note}", AnalysisQualityWarning, stacklevel=2)
-
-    def _capture_notes(func, *args, **kwargs):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            result = func(*args, **kwargs)
-        for item in caught:
-            if issubclass(item.category, (EscapeHoleMatchWarning, MissingMouseCoordinatesWarning)):
-                extra_notes.append(str(item.message))
-            warnings.warn(item.message, item.category, stacklevel=3)
-        return result
 
     reg_core.require_upright_registration(resolved_maze_json, input_video)
     reg_result = reg_core.load_registration_json(resolved_maze_json)
@@ -1371,7 +1380,7 @@ def recognize_maze_and_process(
     if not np.isfinite(pose).all(axis=1).any():
         raise ValueError(
             "No usable anterior/posterior centroid pair in the selected trial; "
-            "check DLC pairing, confidence filters, and maze geometry before scoring"
+            "check the tracking file, confidence filters, and maze geometry before scoring"
         )
     phys_diam = config.get("physical_maze_diameter")
     analysis_parameters["distance_calibration"] = json_snapshot(
@@ -1512,9 +1521,11 @@ def run_project(
     JSON/readable run report under ``run_reports``.
 
     All outputs are saved in the project folder, wherever the videos are, and
-    each video's DLC file is expected there as ``<video name><DLC_suffix>.csv``
-    (or ``.h5``), unless the ``dlc_file`` column of ``video_config.csv`` gives
-    its path (a relative path is taken from the project folder).
+    each video's tracking file is expected there as
+    ``<video name><DLC_suffix>.csv`` (or another ending in
+    ``tracking_files.TRACKING_SUFFIXES``), unless the ``dlc_file`` column of
+    ``video_config.csv`` gives its path (a relative path is taken from the
+    project folder).
     """
     project_path = Path(path)
     video_cfg = load_video_config(project_path, write_back=False)
@@ -2245,7 +2256,10 @@ def move_matching_csvs(
     )
 
 
-DLC_FILE_TYPES = {"csv": {".csv"}, "h5": {".h5", ".hdf5"}}
+# Choices of move_matching_dlc_files, with the file endings that each one moves.
+DLC_FILE_TYPES = {
+    "csv": {".csv"}, "h5": {".h5", ".hdf5"}, "slp": {".slp"}, "nwb": {".nwb"}, "json": {".json"},
+}
 
 
 def move_matching_dlc_files(
@@ -2257,13 +2271,14 @@ def move_matching_dlc_files(
     recursive: bool = True,
     on_existing=None,
 ) -> list[Path]:
-    """Move each video's DeepLabCut file into *videos_dir* (normally the project folder).
+    """Move each video's tracking file into *videos_dir* (normally the project folder).
 
     A file matches a video when it is named ``<video name><DLC_suffix>``
     (``config["DLC_suffix"]``; pass the result of :func:`load_project_config`).
     Only one file type is moved: ``file_type="csv"`` (the default) moves
     ``.csv`` files and ``file_type="h5"`` moves ``.h5``/``.hdf5`` files, so
     DeepLabCut's CSV and H5 copies of the same tracking are never both moved.
+    ``"slp"``, ``"nwb"`` and ``"json"`` move the files with that ending.
     The videos are those in *videos_dir* and, when it is a project folder,
     those listed in its ``video_config.csv``, wherever they are stored.
 
@@ -2277,7 +2292,7 @@ def move_matching_dlc_files(
     key = str(file_type).strip().lower().lstrip(".")
     key = "h5" if key == "hdf5" else key
     if key not in DLC_FILE_TYPES:
-        raise ValueError(f"file_type must be 'csv' or 'h5', not {file_type!r}")
+        raise ValueError(f"file_type must be one of {', '.join(DLC_FILE_TYPES)}, not {file_type!r}")
     return _move_matching_pose_files(
         videos_dir, pose_dir, config, DLC_FILE_TYPES[key], recursive=recursive, on_existing=on_existing
     )
@@ -2301,7 +2316,7 @@ def _move_matching_pose_files(videos_dir, csv_dir, config, extensions, *, recurs
         raise NotADirectoryError(f"Tracking folder not found: {csv_dir}")
     dlc_suffix = config["DLC_suffix"]
 
-    # Only videos participate in DLC filename matching.
+    # Only videos participate in tracking-file matching.
     video_basenames = {
         entry.stem
         for entry in videos_dir.iterdir()
@@ -2366,15 +2381,13 @@ def _move_matching_pose_files(videos_dir, csv_dir, config, extensions, *, recurs
         )
         print(message)
         warnings.warn(message, RuntimeWarning)
-    shadowed = [
-        path for path in moved
-        if path.suffix.lower() != ".csv" and resolve_dlc_file(path).suffix.lower() == ".csv"
-    ]
+    in_use = {path: find_tracking_file(path.parent, path.stem) for path in moved}
+    shadowed = {path: used for path, used in in_use.items() if not same_file(path, used)}
     if shadowed:
         message = (
-            "The analysis reads the CSV when a CSV and an H5 file share a name, so these moved H5 "
-            "files will not be used while the CSV is in the project folder:\n"
-            + "\n".join(f"  {path}" for path in shadowed)
+            "When tracking files share a name, the analysis reads the first of "
+            f"{', '.join(TRACKING_SUFFIXES)}, so these moved files will not be used:\n"
+            + "\n".join(f"  {path} ({used.name} is read)" for path, used in shadowed.items())
         )
         print(message)
         warnings.warn(message, RuntimeWarning)

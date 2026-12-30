@@ -79,7 +79,7 @@ table = workflow.create_video_config(project_path, *, video_folders=None, recurs
 video paths, creating the file if it is missing (`write_back=False` reads
 without writing). Columns: `video`, `start_frame`, `end_frame`,
 `escape_box_coordinates` (an `(x, y)` pixel position, stored as text; `(0, 0)`
-means not yet selected), `dlc_file` (optional explicit pose file; a relative
+means not yet selected), `dlc_file` (optional explicit tracking file; a relative
 path is taken from the project folder) and, once trials are marked, `escaped`.
 An `end_frame` of 0 means the last frame. In your own scripts, turn the text
 into numbers with `ast.literal_eval`. Loading checks that video names are
@@ -154,17 +154,19 @@ moved = workflow.move_matching_dlc_files(
 )
 ```
 
-Moves DLC files named `<video name><DLC_suffix>` from `pose_dir` and all its
-subfolders into `videos_dir`, normally the project folder. The videos are
+Moves tracking files named `<video name><DLC_suffix>`, from DeepLabCut or other
+software, from `pose_dir` and all its subfolders into `videos_dir`, normally the
+project folder. The videos are
 those in `videos_dir` and, for a project folder, those listed in its
 `video_config.csv`, wherever they are stored. `config` supplies `DLC_suffix`
 (pass the result of `load_project_config`).
 
 - `file_type`: `"csv"` (default) moves only `.csv` files; `"h5"` moves only
-  `.h5` and `.hdf5` files. DeepLabCut writes both for each video, and only the
-  chosen type is moved. When an H5 file is moved next to a CSV of the same
-  name already in `videos_dir`, a warning says that the analysis will read the
-  CSV.
+  `.h5` and `.hdf5` files; `"slp"`, `"nwb"` and `"json"` move only files with that
+  ending. DeepLabCut writes both CSV and H5 for each video, and only the chosen
+  type is moved. When `videos_dir` already has a file of the same name that the
+  analysis [reads first](usage_reference.md#tracking-files), such as a CSV beside a
+  moved H5 file, a warning names it.
 - `recursive=False` searches only `pose_dir` itself.
 - A video with more than one matching file of the chosen type (in different
   folders, or as both `.h5` and `.hdf5`) gets none moved: the files are listed
@@ -302,11 +304,12 @@ progress bar counts videos in project order, including reused or skipped ones.
   `run_project` does not fit mazes or make QC images: run `detect_mazes` or
   `detect_mazes_gui` first. Videos without a maze file are listed when the run
   starts and then fail with `workflow.MissingMazeFileError`.
-- The DLC file is `dlc_file` from `video_config.csv` if given (a relative path
-  is taken from the project folder), otherwise `<video name><DLC_suffix>.csv`
-  (or `.h5`) in the project folder. A file beside the video is not used; a
-  missing file makes that video fail with a message saying where it was
-  expected.
+- The tracking file is `dlc_file` from `video_config.csv` if given (a relative
+  path is taken from the project folder), otherwise
+  `<video name><DLC_suffix>.csv`, or another
+  [supported ending](usage_reference.md#tracking-files), in the project folder. A
+  file beside the video is not used; a missing file makes that video fail with a
+  message saying where it was expected.
 - A maze fit that did not pass the automatic checks is refused unless a person
   approved it in the review window.
 - The optional `escaped` column of `video_config.csv` is reported as
@@ -333,14 +336,14 @@ maze_df, centroids_df, merged_final, merged, indices = workflow.recognize_maze_a
 ```
 
 Analyzes one video, as `run_project` does for each row. `output_dir` is the
-folder its outputs are written to and its maze and DLC files are read from
+folder its outputs are written to and its maze and tracking files are read from
 (`run_project` passes the project folder); by default it is the video's
 folder. A relative `dlc_file` is taken from it too. The maze must already be fitted: `maze_file` defaults to
 `<video>_maze.json` in that folder, and
 `workflow.MissingMazeFileError` is raised if it does not exist. `start_frame` and
 `end_frame` are video frame numbers (`None` or an end of 0 means the first and
 last frame); `escape_box_coordinates` is an `(x, y)` image position. Optional
-arguments override the DLC file, the body-part groups, whether the centroids
+arguments override the tracking file, the body-part groups, whether the centroids
 CSV is saved, the output suffixes (a dictionary with keys `centroids`,
 `merged`, `indices`, `event_timeline`) and the maze file. `escaped` (`True`,
 `False` or `None`) is reported as `Escaped`. Returns the per-frame
@@ -604,8 +607,8 @@ import barnes_maze as bm
 import maze_plane
 import maze_registration_core as reg_core
 import workflow
-from dlc_processing import load_dlc_data
 from quality_checks import reject_poor_tracking
+from tracking_files import load_tracking_data
 from video_timing import load_video_timing
 
 config = workflow.load_project_config(PROJECT_DIR)
@@ -618,8 +621,8 @@ plane = maze_plane.maze_plane_from_registration(reg)
 maze = maze_plane.plane_maze_dataframe(reg, plane, frames)
 anterior = config["anterior_bodyparts"] or workflow.DEFAULT_ANTERIOR
 posterior = config["posterior_bodyparts"] or workflow.DEFAULT_POSTERIOR
-dlc = load_dlc_data(dlc_path, anterior + posterior, start_frame=start_frame,
-                    end_frame=end_frame, total_frames=total_frames)
+dlc, source = load_tracking_data(dlc_path, anterior + posterior, start_frame=start_frame,
+                                 end_frame=end_frame, total_frames=total_frames)
 
 escape = bm.match_escape_box_to_cluster(maze[maze.Frame == 0], plane.to_plane(escape_xy)[0],
                                         num_of_holes=config["num_of_holes"])
@@ -658,7 +661,7 @@ scored, indices, timeline = bm.calculate_indices(
 )
 ```
 
-Here `dlc_path` is the video's DLC file and `total_frames` its frame count
+Here `dlc_path` is the video's tracking file and `total_frames` its frame count
 (`timing.frame_count` in variable-rate mode). `start_frame`, `end_frame` and
 `escape_xy` come from `video_config.csv`: replace an `end_frame` of 0 with the
 last frame, and read `escape_xy` with
@@ -668,7 +671,7 @@ built-in groups `workflow.DEFAULT_ANTERIOR` and `workflow.DEFAULT_POSTERIOR`.
 | Function | Purpose |
 | --- | --- |
 | `video_timing.load_video_timing(video_path, config=None)` | The project clock: presentation timestamps (variable mode) or frame / `video_fps`. Timestamps are cached on disk (`~/.cache/barnesinsight/timing`, or `BARNESINSIGHT_TIMING_CACHE_DIR`); `clear_timing_cache(clear_disk=True)` clears it |
-| `dlc_processing.load_dlc_data(path, bodyparts, *, start_frame, end_frame, total_frames)` | Reads a single-animal DLC CSV or H5 (a CSV with the same name wins) into one row per frame, with columns `part`, `part.1`, `part.2` for x, y and likelihood |
+| `tracking_files.load_tracking_data(path, bodyparts, *, start_frame, end_frame, total_frames)` | Reads a single-animal [tracking file](usage_reference.md#tracking-files) into one row per frame, with columns `part`, `part.1`, `part.2` for x, y and confidence. Also returns a dictionary that says how it was read. Files in DeepLabCut's layout go to `dlc_processing.load_dlc_data`, all others to movement |
 | `maze_plane.maze_plane_from_registration(result)` | The maze plane: `to_plane(xy)`, `to_image(xy)` and `radius_px` (platform radius in maze-plane pixels) |
 | `maze_plane.plane_maze_dataframe(result, plane, frames)` | Per-frame hole and rim geometry in the maze plane |
 | `maze_plane.rectify_keypoints(dlc, plane)` | Maps every keypoint into the maze plane |

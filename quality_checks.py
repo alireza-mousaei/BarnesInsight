@@ -26,6 +26,10 @@ class EscapeHoleMatchWarning(AnalysisQualityWarning):
     """Selected escape-hole coordinates are unexpectedly far from the matched hole."""
 
 
+class TrackingFileWarning(AnalysisQualityWarning):
+    """Tracks were joined, detections were left out, or a tracking file has no confidence scores."""
+
+
 def _check_fraction(value):
     return validate_check_fraction(
         load_default_config()["tracking_check_fraction"] if value is None else value)

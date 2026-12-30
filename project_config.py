@@ -8,7 +8,7 @@ import yaml
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().with_name("default_project_config.yaml")
 # The release version lives here, independently of portable project settings.
-TOOLKIT_VERSION = "1.0.1"
+TOOLKIT_VERSION = "1.0.2"
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".m4v")
 
 # Maze template limits, relative to an outer platform radius of 1.0. Shared by

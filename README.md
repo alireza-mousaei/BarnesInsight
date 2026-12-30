@@ -4,13 +4,15 @@
 
 ## BarnesInsight
 
-BarnesInsight scores Barnes maze trials from video and
-[DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) pose tracking. For
-each trial it reports how long the mouse took to find the escape hole, how many
-reference, working and repetitive errors it made, and how far and how fast it
-moved. It also writes frame-by-frame tables, review videos with the scored
-visits drawn on them, trajectory figures, and a record of the settings and
-software used in every run.
+BarnesInsight scores Barnes maze trials from video and pose tracking by
+[DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC),
+[SLEAP](https://sleap.ai) or
+[other software](docs/usage_reference.md#tracking-files). For each trial it
+reports how long the mouse took to find the escape hole, how many reference,
+working and repetitive errors it made, and how far and how fast it moved. It
+also writes frame-by-frame tables, review videos with the scored visits drawn on
+them, trajectory figures, and a record of the settings and software used in
+every run.
 
 The maze is found automatically. BarnesInsight fits a geometric model of the
 whole maze (the platform rim and every hole) to each video through a
@@ -20,8 +22,10 @@ a pixel covers the same distance everywhere on the platform. Fits that look
 uncertain are flagged and must be checked in a review window before they are
 used.
 
-DeepLabCut training and tracking are done separately; BarnesInsight reads the
-CSV or H5 files DLC produces.
+Training and tracking are done separately. BarnesInsight has its own reader for
+the CSV or H5 files that DLC produces, and uses
+[movement](https://movement.neuroinformatics.dev) to read the files of other
+tracking software.
 
 ## How it works
 
@@ -29,10 +33,10 @@ CSV or H5 files DLC produces.
    frames spread over the recording) removes the moving mouse. A model of a
    circular maze with equally spaced holes is fitted to it and saved as
    `<video>_maze.json`, with a quality score.
-2. **Track the body.** DLC keypoints are mapped onto the maze floor. Unreliable
-   points are discarded (low likelihood, off the maze, far from the rest of
-   the body, or moving implausibly fast), and the rest are averaged into a
-   head-side (anterior) and a tail-side (posterior) body centroid.
+2. **Track the body.** The tracked keypoints are mapped onto the maze floor.
+   Unreliable points are discarded (low confidence, off the maze, far from the
+   rest of the body, or moving implausibly fast), and the rest are averaged into
+   a head-side (anterior) and a tail-side (posterior) body centroid.
 3. **Score hole visits.** A frame counts as a visit to a hole when the anterior
    centroid is within a set distance of the hole and the body points towards
    it. Visits are cleaned in time: short gaps are bridged, very short visits
@@ -49,9 +53,11 @@ The [methods](METHODS.md) give every definition and default value.
 - Videos from a camera and maze that do not move during the recording, filmed
   from above or at an angle. The maze must be a circular platform with one
   ring of equally spaced holes.
-- One DLC CSV or H5 file per video, for a single animal, with rows numbered by
-  the original video frame.
-- The number of holes in your maze and the body-part names your DLC model uses.
+- One tracking file per video, for a single animal, with the frame numbers of the
+  original video: a CSV or H5 file from DLC, or a
+  [supported file](docs/usage_reference.md#tracking-files) from other software.
+- The number of holes in your maze and the body-part names your tracking model
+  uses.
 - Python 3.12 and FFmpeg.
 
 ## Install
@@ -94,7 +100,7 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
 
 1. **Create the project.** `init_project` writes `project_config.yaml` (analysis
    settings) and `video_config.csv` (one row per video for its trial frames,
-   escape hole and DLC file). It lists the videos in `video_folders` (default:
+   escape hole and tracking file). It lists the videos in `video_folders` (default:
    the project folder); add `recursive=True` to include subfolders. Every
    video needs its own file name, ignoring the extension and letter case,
    because all outputs are saved in the project folder under that name. Before
@@ -128,12 +134,14 @@ workflow.generate_trajectory_plots(PROJECT_DIR)  # 7. optional trajectory figure
    the fit's image. Fits you save in the window are never overwritten by later
    automatic runs. Steps 2–4 can run in any order. See
    [maze registration](docs/maze_registration.md).
-5. **Score the trials.** Each video's DLC file is expected in the project
-   folder, named `<video name><DLC_suffix>.csv` (or `.h5`), unless you give its
-   path in the `dlc_file` column of `video_config.csv`.
-   `workflow.move_matching_dlc_files(PROJECT_DIR, DLC_DIR, config)` finds the
-   matching CSV files in `DLC_DIR` and all its subfolders and moves them into
-   the project folder (`file_type="h5"` moves the H5 files instead).
+5. **Score the trials.** Each video's tracking file is expected in the project
+   folder, named `<video name><DLC_suffix>.csv` (or `.h5`, `.slp`, `.nwb` or
+   `.json`), unless you give its path in the `dlc_file` column of
+   `video_config.csv`. These settings apply to all tracking software, not only
+   to DLC. `workflow.move_matching_dlc_files(PROJECT_DIR, DLC_DIR, config)` finds
+   the matching CSV files in `DLC_DIR` and all its subfolders and moves them into
+   the project folder (for other files add, for example, `file_type="h5"` or
+   `file_type="slp"`).
    `run_project` then analyzes
    every video with its saved maze file; it does not fit mazes itself, so a
    video without `<video>_maze.json` fails with a reminder to run step 4. A
@@ -205,8 +213,8 @@ the scores. These are the main settings of the first two:
 | Setting | Default | Check |
 | --- | --- | --- |
 | `num_of_holes` | 40 | Must match your maze; fits where few holes match are sent to review |
-| `DLC_suffix` | `""` | Text between the video name and `.csv`/`.h5` in your DLC file names; set to your DLC model suffix |
-| `anterior_bodyparts`, `posterior_bodyparts` | snout, ears, thorax / hip, hind paws, tail base | Must use your DLC model's body-part names |
+| `DLC_suffix` | `""` | Text between the video name and the ending (such as `.csv`) in your tracking file names; for DLC, your model suffix |
+| `anterior_bodyparts`, `posterior_bodyparts` | snout, ears, thorax / hip, hind paws, tail base | Must use your tracking model's body-part names |
 | `physical_maze_diameter` | not set | Platform diameter in cm, to report distances in cm |
 | `frame_rate_mode` | `variable` | `variable` reads each frame's time from the video file; `constant` uses `video_fps` |
 | `max_trial_duration` | 180 s | Longest trial analyzed |
@@ -240,8 +248,8 @@ See [tuning settings with hand scores](docs/usage_reference.md#tuning-settings-w
 
 - [Installation](docs/installation.md): setup without Conda, updating, platforms
   and tests.
-- [Usage reference](docs/usage_reference.md): all settings, output columns,
-  resuming, warnings and reproducibility reports.
+- [Usage reference](docs/usage_reference.md): tracking files, all settings,
+  output columns, resuming, warnings and reproducibility reports.
 - [Function reference](docs/function_reference.md): the Python functions and
   command-line tools.
 - [Maze registration](docs/maze_registration.md): the review window, fit
@@ -255,3 +263,6 @@ See [tuning settings with hand scores](docs/usage_reference.md#tuning-settings-w
 ## License
 
 BarnesInsight is released under the [GNU General Public License v3.0](LICENSE).
+It uses [movement](https://github.com/neuroinformatics-unit/movement), released
+under the BSD 3-Clause License, to read tracking files from software other than
+DLC.

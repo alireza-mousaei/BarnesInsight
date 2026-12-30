@@ -2,7 +2,7 @@
 
 This document gives methods text and a parameter table that can be adapted for
 a manuscript. It describes the project workflow (`workflow.run_project`) of
-BarnesInsight 1.0.1 with the settings in
+BarnesInsight 1.0.2 with the settings in
 [`default_project_config.yaml`](default_project_config.yaml).
 
 Replace the **[bracketed]** fields with your study's details and check every
@@ -20,9 +20,11 @@ Trials were recorded with a stationary **[camera model and lens]** mounted
 **[above the maze / at an angle of approximately X° from vertical]** at
 **[resolution]** pixels and **[frame rate]** frames/s. The maze was a circular
 platform of **[diameter]** cm with **[N]** equally spaced holes. Mouse body
-parts were tracked with DeepLabCut **[version]** (**[network, number of
-labelled frames, training iterations, train/test error]**). Pose files kept
-the original video frame numbers.
+parts were tracked with **[DeepLabCut, SLEAP or other software]** **[version]**
+(**[network, number of labelled frames, training iterations, train/test
+error]**). Pose files kept the original video frame numbers. **[If the run report
+names movement as their reader: They were read with movement [version]
+(Sirmpilatze et al., https://doi.org/10.5281/zenodo.12755724).]**
 
 ### Trial timing
 
@@ -126,7 +128,8 @@ with camera tilt and body height.
 
 ### Pose filtering and body centroids
 
-Keypoints were rejected, in this order, when (i) their likelihood was below
+Keypoints were rejected, in this order, when (i) their likelihood **[or: the
+confidence score of the tracking software]** was below
 **[0.20]** or a coordinate was missing; (ii) they lay outside the platform
 enlarged by **[10]**% of its radius; (iii) on frames with at least three
 remaining keypoints, they lay more than **[1.5]** body lengths from the median
@@ -205,9 +208,9 @@ variable frame intervals, without smoothing across tracking gaps.]**
 
 Analyses used BarnesInsight **[version or commit; repository or archive DOI]**
 with Python **[version]**, NumPy, SciPy, pandas, OpenCV and PyAV
-**[versions, from the run report]**. Each analysis run saved a report of the
-effective settings, input files and their hashes, software versions and the
-outcome for each video.
+**[versions, from the run report; add movement if it read the pose files]**.
+Each analysis run saved a report of the effective settings, input files and their
+hashes, software versions and the outcome for each video.
 
 ## Table 1. Default parameters
 
@@ -257,6 +260,9 @@ used.
 
 ## Notes for accurate reporting
 
+- **Tracking software.** The default confidence cutoff and keypoint weighting were
+  chosen for DeepLabCut's likelihood. If you used other software, report how you
+  checked these settings, and track all groups with the same software and model.
 - **Pixel settings depend on the camera.** `hotspot_radius` and
   `average_mouse_body_length` are in maze-plane pixels, which equal video
   pixels for an overhead camera. Their physical size changes with resolution
@@ -301,8 +307,8 @@ The final paper must also report:
 - maze dimensions, hole number and spacing, escape box, distal cues, lighting,
   aversive stimuli, cleaning, and the habituation and training schedule;
 - camera, lens, mounting position, resolution, codec and frame rate;
-- the DeepLabCut model, labelled frames, training and evaluation, and pose
-  quality control;
+- the pose-tracking software and model, labelled frames, training and
+  evaluation, and pose quality control;
 - the BarnesInsight version, configuration, calibration and any manual
   corrections to maze fits; and
 - blinding, exclusion criteria, handling of missing data and the statistical

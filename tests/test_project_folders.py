@@ -127,7 +127,7 @@ class ProjectFolderTests(unittest.TestCase):
         self.assertEqual(moved, [])
         self.assertEqual((project / "a_DLC.csv").read_text(), "a_DLC.csv")
 
-        with self.assertRaisesRegex(ValueError, "file_type must be 'csv' or 'h5'"):
+        with self.assertRaisesRegex(ValueError, "file_type must be one of csv, h5, slp, nwb, json, not 'both'"):
             workflow.move_matching_dlc_files(project, dlc, self.config, file_type="both")
 
     def test_h5_tracking_files_are_moved_on_request(self):
@@ -144,7 +144,7 @@ class ProjectFolderTests(unittest.TestCase):
         (project / "c_DLC.csv").write_text("existing")
 
         # .h5 and .hdf5 are both moved; a CSV already in the project folder is pointed out.
-        with self.assertWarnsRegex(RuntimeWarning, "reads the CSV") as caught:
+        with self.assertWarnsRegex(RuntimeWarning, r"will not be used:\n.*c_DLC.h5 \(c_DLC.csv is read\)") as caught:
             moved = workflow.move_matching_dlc_files(
                 project, dlc, self.config, file_type=".H5", on_existing="overwrite")
         self.assertEqual(sorted(path.name for path in moved), ["a_DLC.h5", "b_DLC.hdf5", "c_DLC.h5"])
@@ -170,7 +170,7 @@ class ProjectFolderTests(unittest.TestCase):
         # A DLC file beside the video is not used.
         workflow.run_project(project)
         notes = pd.read_csv(project / "all_indices.csv").loc[0, "Notes"]
-        self.assertIn("No DeepLabCut file for mouse.avi", notes)
+        self.assertIn("No tracking file for mouse.avi", notes)
         self.assertIn(str(project / "mouse_DLC.csv"), notes)
         self.assertFalse((project / "mouse_indices.csv").exists())
         # A relative dlc_file path is taken from the project folder.

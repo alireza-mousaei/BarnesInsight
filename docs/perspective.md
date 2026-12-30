@@ -26,9 +26,9 @@ Or run `python barnes_perspective.py` and select **Open video** in the window.
 
 The shared BarnesInsight requirements provide the GUI, data dependencies,
 and `av` (PyAV) for MP4 export. See the [installation guide](installation.md). A
-DeepLabCut installation is not required. The editor also works with headless
-OpenCV if that is what your environment uses; install only one OpenCV
-distribution in a given environment.
+DeepLabCut installation is not required. The requirements install headless OpenCV.
+The editor also works with other OpenCV distributions, but install only one in a
+given environment.
 
 ## Choose how to mark the maze
 
@@ -146,7 +146,9 @@ a video before version 1.0.1 is refused; make it again.
 ### Existing DLC CSV
 
 Select **Transform DLC CSV**, choose the original CSV or H5 corresponding to this video,
-and save under a new name. The original is preserved.
+and save under a new name. The original is preserved. Only files in DeepLabCut's
+layout can be transformed. With other tracking software, such as SLEAP, track the
+corrected video instead.
 
 The suggested filename is **video base name + `_corrected` + `DLC_suffix` +
 `.csv`**, using `DLC_suffix` from the repository's `default_project_config.yaml`.

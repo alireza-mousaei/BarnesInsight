@@ -672,3 +672,18 @@ may consider it more useful to permit linking proprietary applications with
 the library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
+
+-------------------------------------------------------------------------------
+
+                      THIRD-PARTY SOFTWARE NOTICE
+
+  This notice is not part of the GNU General Public License. The license above
+is unchanged and applies to BarnesInsight.
+
+  BarnesInsight uses movement to read tracking files from software other than
+DeepLabCut. movement is Copyright (c) 2023, University College London, and is
+released under the BSD 3-Clause License (BSD-3-Clause):
+<https://github.com/neuroinformatics-unit/movement/blob/main/LICENSE>.
+
+  movement is installed as a separate package. This repository does not contain
+its code.
